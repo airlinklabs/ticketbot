@@ -1,5 +1,6 @@
 import "dotenv/config";
 import path from "node:path";
+import { DEFAULT_WEBHOOK_PORT } from "./constants.js";
 import { isSnowflake } from "./utils.js";
 
 export interface AppConfig {
@@ -59,7 +60,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     dataDir: path.resolve(env["DATA_DIR"]?.trim() || "./data"),
     autoDeployCommands: parseBoolean(env["AUTO_DEPLOY_COMMANDS"], true),
     webhookHost: env["WEBHOOK_HOST"]?.trim() || "0.0.0.0",
-    webhookPort: parsePort(env["WEBHOOK_PORT"], 3001),
+    webhookPort: parsePort(env["WEBHOOK_PORT"], DEFAULT_WEBHOOK_PORT),
     webhookSecret: env["WEBHOOK_SECRET"]?.trim() || null,
     webhookOwnerId,
   };

@@ -71,7 +71,7 @@ async function main(): Promise<void> {
     }
 
     console.log(
-      `[db:import] Imported ${guildCount} guild config(s), ${ticketCount} ticket(s), and ${counterCount} counter(s) from ${sourcePath}.`,
+      `[db-import] Imported ${guildCount} guild config(s), ${ticketCount} ticket(s), and ${counterCount} counter(s) from ${sourcePath}.`,
     );
   } finally {
     await database.close();

@@ -28,3 +28,6 @@ export const Limits = {
 } as const;
 
 export const CLOSE_DELETE_DELAY_MS = 5000;
+
+export const WEBHOOK_PATH = "/webhooks/tickets";
+export const DEFAULT_WEBHOOK_PORT = 3001;

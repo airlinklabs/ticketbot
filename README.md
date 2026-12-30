@@ -92,18 +92,18 @@ Ticket data is stored in a local SQLite database (`data/tickets.sqlite` by defau
 Database tables are created or updated automatically by Drizzle migrations when the bot starts. You can also apply them manually:
 
 ```bash
-npm run db:migrate
+npm run db-migrate
 ```
 
 To move an existing `data/tickets.json` into SQLite (guild configs, tickets, and counters):
 
 ```bash
-npm run db:import-json
+npm run import-json
 # or pass a specific file:
-# npm run db:import-json -- ./path/to/tickets.json
+# npm run import-json -- ./path/to/tickets.json
 ```
 
-If you change `src/schema.ts`, generate a new SQL migration in `drizzle/` with `npm run db:generate`.
+If you change `src/schema.ts`, generate a new SQL migration in `drizzle/` with `npm run db-generate`.
 
 ### 4. Run the bot
 
@@ -152,6 +152,32 @@ curl -X POST http://localhost:3001/webhooks/tickets \
 
 This creates a ticket whose subject comes from `title` and whose details include the severity, server, finding count, body, and link to the radar. Because this payload has no Discord IDs, the ticket is created in `GUILD_ID` (or the bot's only server) and is owned by `WEBHOOK_OWNER_ID`, falling back to the Discord server owner. If you include a top-level `guildId`, `userId`, or `externalId` on the payload, those override the defaults; `externalId` (or `id`) makes retries idempotent.
 
+#### Triggering a test notification
+
+With the bot running and `WEBHOOK_SECRET` configured, send a test `scan.finding` notification in the same format:
+
+```bash
+npm run webhook-test
+```
+
+The script reads `WEBHOOK_SECRET`, `WEBHOOK_HOST`, and `WEBHOOK_PORT` from `.env` and posts to `/webhooks/tickets`, then prints the created ticket or the error response. Options:
+
+```bash
+# Customize the finding fields
+npm run webhook-test -- --severity critical --server "Test-evoker" --count 3
+
+# Override the title, body, radar URL, owner, or server
+npm run webhook-test -- --title "Custom alert" --details "Details here" --url "https://panel.example/radar" \
+  --guild-id 123456789012345678 --user-id 234567890123456789
+
+# Reuse an external id to test duplicate handling
+npm run webhook-test -- --external-id test-run-1
+
+# Print the request without sending it, or show all options
+npm run webhook-test -- --dry-run
+npm run webhook-test -- --help
+```
+
 #### Generic ticket events
 
 You can also send a Discord server ID, member ID, and subject directly. The optional `externalId` makes retries idempotent.
@@ -175,7 +201,7 @@ To register slash commands separately without starting the bot:
 
 ```bash
 npm run deploy        # via tsx (development)
-npm run deploy:dist   # via built dist/ (run npm run build first)
+npm run deploy-dist   # via built dist/ (run npm run build first)
 ```
 
 ## First-Time Server Setup
@@ -252,7 +278,7 @@ Ticket data is stored in SQLite through [Drizzle ORM](https://orm.drizzle.team/)
 - `tickets` — ticket records, status, claim/close metadata, source, and webhook idempotency key
 - `guild_counters` — sequential ticket-number counters per server
 
-Schema definitions live in `src/schema.ts` and SQL migrations in `drizzle/`. Migrations are applied automatically on startup; `npm run db:migrate` applies them without starting the bot.
+Schema definitions live in `src/schema.ts` and SQL migrations in `drizzle/`. Migrations are applied automatically on startup; `npm run db-migrate` applies them without starting the bot.
 
 ```text
 data/
@@ -274,6 +300,8 @@ src/
 ├── schema.ts         # Drizzle table definitions
 ├── migrate.ts        # Standalone migration script
 ├── import-json.ts    # Import legacy data/tickets.json into SQLite
+├── test-webhook.ts   # Test notification payload builder and sender
+├── test-webhook-cli.ts # CLI for sending test webhook notifications
 ├── commands.ts       # /ticket slash command definition
 ├── interactions.ts   # Command, button, and modal handlers
 ├── service.ts        # Ticket business logic (open, claim, close, permissions)
@@ -299,12 +327,13 @@ tests/                # Unit tests (node:test via tsx, stores use SQLite)
 | `npm run build` | Compile to `dist/` |
 | `npm start` | Run the compiled bot |
 | `npm run deploy` | Register `/ticket` using `tsx` |
-| `npm run deploy:dist` | Register `/ticket` using compiled output |
+| `npm run deploy-dist` | Register `/ticket` using compiled output |
 | `npm run typecheck` | Type-check without emitting |
 | `npm test` | Run the unit test suite |
-| `npm run db:generate` | Generate a new SQL migration from `src/schema.ts` |
-| `npm run db:migrate` | Apply pending migrations to `DATABASE_PATH` |
-| `npm run db:import-json` | Import legacy `data/tickets.json` into SQLite |
+| `npm run db-generate` | Generate a new SQL migration from `src/schema.ts` |
+| `npm run db-migrate` | Apply pending migrations to `DATABASE_PATH` |
+| `npm run import-json` | Import legacy `data/tickets.json` into SQLite |
+| `npm run webhook-test` | Send a sample `scan.finding` notification to the running bot |
 
 ## Troubleshooting
 
@@ -315,5 +344,5 @@ tests/                # Unit tests (node:test via tsx, stores use SQLite)
 | The ticket channel is not deleted after closing | The bot needs **Manage Channels** in that channel. If it is missing, the ticket is still closed and the channel is left in place. |
 | Transcripts are not posted to the log channel | Confirm `log_channel` is set with `/ticket config`, the channel still exists, and the bot can **View Channels**, **Send Messages**, **Embed Links**, and **Attach Files** there. Local copies remain in `data/transcripts/`. |
 | A member cannot open another ticket | They may already have an open ticket (linked in the error message), or `max_open` may be reached. Close existing tickets or raise `max_open` with `/ticket config`. |
-| Startup fails with a database error | Make sure the directory for `DATABASE_PATH` is writable and the database file is not corrupt. Run `npm run db:migrate` to see migration errors directly. |
+| Startup fails with a database error | Make sure the directory for `DATABASE_PATH` is writable and the database file is not corrupt. Run `npm run db-migrate` to see migration errors directly. |
 | Invalid token on startup | Copy the current bot token from the Developer Portal into `.env`, then restart. |

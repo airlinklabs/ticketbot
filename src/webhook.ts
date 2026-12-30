@@ -1,13 +1,12 @@
 import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { DiscordAPIError, type Client } from "discord.js";
-import { Limits } from "./constants.js";
+import { Limits, WEBHOOK_PATH } from "./constants.js";
 import { UserError } from "./errors.js";
 import type { TicketService } from "./service.js";
 import { isSnowflake, truncateText } from "./utils.js";
 import type { Ticket } from "./types.js";
 
-const WEBHOOK_PATH = "/webhooks/tickets";
 const MAX_BODY_BYTES = 16 * 1024;
 const MAX_EXTERNAL_ID_LENGTH = 200;
 

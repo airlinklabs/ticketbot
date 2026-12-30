@@ -7,7 +7,7 @@ async function main(): Promise<void> {
   const database = createDatabase(databasePath);
   try {
     await runMigrations(database.db);
-    console.log("[db:migrate] Migrations are up to date.");
+    console.log("[db-migrate] Migrations are up to date.");
   } finally {
     await database.close();
   }
