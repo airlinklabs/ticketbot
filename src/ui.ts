@@ -91,8 +91,10 @@ export function buildTicketEmbed(ticket: Ticket): EmbedBuilder {
         ? "Open · Claimed"
         : "Open · Unclaimed";
 
+  const openedByValue =
+    ticket.source === "webhook" ? "Opened automatically" : `<@${ticket.ownerId}>`;
   const fields = [
-    { name: "Opened by", value: `<@${ticket.ownerId}>`, inline: true },
+    { name: "Opened by", value: openedByValue, inline: true },
     {
       name: "Claimed by",
       value: ticket.claimedBy ? `<@${ticket.claimedBy}>` : "Unclaimed",
@@ -244,7 +246,11 @@ export function buildCloseLogEmbed(
         value: `#${formatTicketNumber(ticket.number)} — ${truncateText(ticket.subject, 200)}`,
         inline: false,
       },
-      { name: "Opened by", value: `<@${ticket.ownerId}>`, inline: true },
+      {
+        name: "Opened by",
+        value: ticket.source === "webhook" ? "Opened automatically" : `<@${ticket.ownerId}>`,
+        inline: true,
+      },
       {
         name: "Claimed by",
         value: ticket.claimedBy ? `<@${ticket.claimedBy}>` : "Unclaimed",

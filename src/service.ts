@@ -84,6 +84,8 @@ export class TicketService {
     }
 
     const enforceUserLimit = options.enforceUserLimit ?? true;
+    const source = options.source ?? "discord";
+    const automated = source === "webhook";
     const openedById = options.openedById ?? member.id;
     const openedForSomeoneElse = openedById !== member.id;
     const pendingKey = `${guild.id}:${member.id}`;
@@ -202,12 +204,16 @@ export class TicketService {
         name: buildTicketChannelName(ticketNumber, member.user.username),
         type: ChannelType.GuildText,
         permissionOverwrites: overwrites,
-        topic: openedForSomeoneElse
-          ? `Ticket #${ticketNumberLabel} for ${member.user.tag} (${member.id}), opened on behalf by ${openedById}`
-          : `Ticket #${ticketNumberLabel} for ${member.user.tag} (${member.id})`,
-        reason: openedForSomeoneElse
-          ? `Ticket #${ticketNumberLabel} opened on behalf of ${member.user.tag} by ${openedById}`
-          : `Ticket #${ticketNumberLabel} opened by ${member.user.tag}`,
+        topic: automated
+          ? `Ticket #${ticketNumberLabel} for ${member.user.tag} (${member.id}), opened automatically`
+          : openedForSomeoneElse
+            ? `Ticket #${ticketNumberLabel} for ${member.user.tag} (${member.id}), opened on behalf by ${openedById}`
+            : `Ticket #${ticketNumberLabel} for ${member.user.tag} (${member.id})`,
+        reason: automated
+          ? `Ticket #${ticketNumberLabel} opened automatically for ${member.user.tag}`
+          : openedForSomeoneElse
+            ? `Ticket #${ticketNumberLabel} opened on behalf of ${member.user.tag} by ${openedById}`
+            : `Ticket #${ticketNumberLabel} opened by ${member.user.tag}`,
       };
       if (category) {
         createOptions.parent = category;
@@ -230,7 +236,7 @@ export class TicketService {
         closedAt: null,
         closedBy: null,
         closeReason: null,
-        source: options.source ?? "discord",
+        source,
         externalId: options.externalId ?? null,
       };
 
@@ -238,13 +244,12 @@ export class TicketService {
 
       try {
         const introMessage = await channel.send({
-          content: `${member} <@&${config.staffRoleId}>`,
+          content: automated ? `<@&${config.staffRoleId}>` : `${member} <@&${config.staffRoleId}>`,
           embeds: [buildTicketEmbed(ticket)],
           components: buildTicketButtons(ticket),
-          allowedMentions: {
-            users: [member.id],
-            roles: [config.staffRoleId],
-          },
+          allowedMentions: automated
+            ? { parse: [], roles: [config.staffRoleId] }
+            : { users: [member.id], roles: [config.staffRoleId] },
         });
         ticket.messageId = introMessage.id;
         await this.store.saveTicket(ticket);

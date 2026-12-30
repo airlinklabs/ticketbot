@@ -148,7 +148,7 @@ curl -X POST http://localhost:3001/webhooks/tickets \
   }'
 ```
 
-This creates a ticket whose subject comes from `title` and whose details include the severity, server, finding count, body, and link to the radar. Because this payload has no Discord IDs, the ticket is created in `GUILD_ID` (or the bot's only server) and is owned by `WEBHOOK_OWNER_ID`, falling back to the Discord server owner. If you include a top-level `guildId`, `userId`, or `externalId` on the payload, those override the defaults; `externalId` (or `id`) makes retries idempotent.
+This creates a ticket whose subject comes from `title` and whose details include the severity, server, finding count, body, and link to the radar. Webhook tickets are marked **Opened automatically** and do not mention or ping the ticket owner; only the staff role is pinged. Because this payload has no Discord IDs, the ticket is created in `GUILD_ID` (or the bot's only server) and is owned by `WEBHOOK_OWNER_ID`, falling back to the Discord server owner. If you include a top-level `guildId`, `userId`, or `externalId` on the payload, those override the defaults; `externalId` (or `id`) makes retries idempotent.
 
 #### Triggering a test notification
 

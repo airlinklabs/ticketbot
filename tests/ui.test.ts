@@ -136,6 +136,13 @@ test("ticket, config, and stats embeds render current state", () => {
   assert.equal(claimedEmbed.fields?.find((field) => field.name === "Claimed by")?.value, "<@staff-1>");
   assert.equal(claimedEmbed.color, 0xfee75c);
 
+  const webhookEmbed = buildTicketEmbed({ ...openTicket, source: "webhook" }).toJSON();
+  assert.equal(
+    webhookEmbed.fields?.find((field) => field.name === "Opened by")?.value,
+    "Opened automatically",
+  );
+  assert.doesNotMatch(JSON.stringify(webhookEmbed), /<@owner-1>/);
+
   const onBehalfEmbed = buildTicketEmbed({
     ...openTicket,
     ownerId: "owner-1",
