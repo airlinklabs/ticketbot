@@ -14,6 +14,7 @@ import {
   buildOpenModal,
   buildPanelEmbed,
   buildPanelRow,
+  buildRenameModal,
   buildStatsEmbed,
   buildTicketButtons,
   buildTicketEmbed,
@@ -67,6 +68,10 @@ test("/ticket command exposes all expected subcommands", () => {
     (openCommand?.options ?? []).map((option) => option.name),
     ["user", "subject", "details"],
   );
+  // `/ticket rename` works with no name option by opening the rename modal.
+  const renameCommand = (json.options ?? []).find((option) => option.name === "rename");
+  assert.equal(renameCommand?.options?.[0]?.name, "name");
+  assert.equal(renameCommand?.options?.[0]?.required, false);
 });
 
 // Minimal JSON shapes used to inspect component builders without Discord runtime.
@@ -103,6 +108,16 @@ test("panel components and open modal use stable custom IDs", () => {
   assert.equal(subjectInput?.required, true);
   assert.equal(detailsInput?.custom_id, InputIds.Details);
   assert.equal(detailsInput?.required, false);
+
+  // Rename modal has a required channel-name input matching the rename handler.
+  const renameModal = buildRenameModal(openTicket).toJSON() as unknown as {
+    custom_id?: string;
+    components?: { components?: TestInput[] }[];
+  };
+  const nameInput = renameModal.components?.[0]?.components?.[0];
+  assert.equal(renameModal.custom_id, CustomIds.RenameModal);
+  assert.equal(nameInput?.custom_id, InputIds.Rename);
+  assert.equal(nameInput?.required, true);
 });
 
 // Panel embed falls back to defaults and trims custom text options.
@@ -123,6 +138,9 @@ test("ticket buttons reflect claimed and closed states", () => {
   assert.equal(unclaimed[0]?.label, "Claim");
   assert.equal(unclaimed[1]?.custom_id, CustomIds.CloseButton);
   assert.equal(unclaimed[1]?.disabled, false);
+  assert.equal(unclaimed[2]?.custom_id, CustomIds.RenameButton);
+  assert.equal(unclaimed[2]?.label, "Rename Ticket");
+  assert.equal(unclaimed[2]?.disabled, false);
 
   const claimed = inspectRow(buildTicketButtons({ ...openTicket, claimedBy: "staff-1" })[0]);
   assert.equal(claimed[0]?.label, "Unclaim");
@@ -130,6 +148,7 @@ test("ticket buttons reflect claimed and closed states", () => {
   const closed = inspectRow(buildTicketButtons({ ...openTicket, status: "closed" })[0]);
   assert.equal(closed[0]?.disabled, true);
   assert.equal(closed[1]?.disabled, true);
+  assert.equal(closed[2]?.disabled, true);
 });
 
 // Verify state-dependent fields across ticket, on-behalf, webhook, config, and stats embeds.

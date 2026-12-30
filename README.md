@@ -234,7 +234,7 @@ All commands live under `/ticket`.
 | `/ticket claim` | Staff | Claim or unclaim the current ticket (also available as a button) |
 | `/ticket add user` | Staff | Give another member access to the ticket |
 | `/ticket remove user` | Staff | Remove an added member's access |
-| `/ticket rename name` | Ticket owner or staff | Rename the ticket channel |
+| `/ticket rename [name]` | Ticket owner or staff | Rename the ticket channel; omit `name` (or use the Rename Ticket button) to open a rename form |
 | `/ticket stats` | Staff or Manage Server | Show open, claimed, unclaimed, closed, and total counts |
 
 ### Who counts as staff?
@@ -253,7 +253,7 @@ Staff can open a ticket for another member with `/ticket open user:@member subje
 
 ### Channel names
 
-New ticket channels are named `ticket-0001-username` using a sanitized ASCII version of the member's username. `/ticket rename` also converts the supplied name into a lowercase Discord-friendly slug.
+New ticket channels are named `ticket-0001-username` using a sanitized ASCII version of the member's username. `/ticket rename` and the **Rename Ticket** button on the ticket message also convert the supplied name into a lowercase Discord-friendly slug; omitting `name` opens a modal form.
 
 ### Ticket limits
 

@@ -151,18 +151,19 @@ export const ticketCommand = new SlashCommandBuilder()
         option.setName("user").setDescription("Member to remove").setRequired(true),
       ),
   )
-  // Rename the ticket channel using a sanitized slug.
+  // Rename the ticket channel using a sanitized slug; omitting `name` opens
+  // the rename modal so the name can be entered interactively.
   .addSubcommand((subcommand) =>
     subcommand
       .setName("rename")
-      .setDescription("Rename the current ticket channel")
+      .setDescription("Rename the current ticket channel (opens a form if no name is given)")
       .addStringOption((option) =>
         option
           .setName("name")
-          .setDescription("New channel name, e.g. billing-issue")
+          .setDescription("New channel name, e.g. billing-issue (leave empty to use a form)")
           .setMinLength(1)
           .setMaxLength(90)
-          .setRequired(true),
+          .setRequired(false),
       ),
   )
   // Show aggregate ticket counts for staff/administration.

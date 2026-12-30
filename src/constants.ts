@@ -10,11 +10,13 @@
  * to handlers by these strings, so they must remain stable across restarts.
  */
 export const CustomIds = {
-  OpenButton: "ticket:open",
-  OpenModal: "ticket:open-modal",
-  ClaimButton: "ticket:claim",
-  CloseButton: "ticket:close",
-  CloseModal: "ticket:close-modal",
+  OpenButton: "ticket-button:open",
+  OpenModal: "ticket-modal:open-modal",
+  ClaimButton: "ticket-button:claim",
+  CloseButton: "ticket-button:close",
+  CloseModal: "ticket-modal:close-modal",
+  RenameModal: "ticket-modal:rename-modal",
+  RenameButton: "ticket-button:rename",
 } as const;
 
 /** Text input IDs used inside the open and close modals. */
@@ -22,6 +24,7 @@ export const InputIds = {
   Subject: "subject",
   Details: "details",
   CloseReason: "reason",
+  Rename: "rename",
 } as const;
 
 /** Embed accent colors chosen from Discord's standard visual palette. */

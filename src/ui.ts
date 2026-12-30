@@ -101,6 +101,29 @@ export function buildCloseModal(ticket: Ticket): ModalBuilder {
 }
 
 /**
+ * Builds the rename modal used by both the ticket Rename button and
+ * `/ticket rename` when no name option is provided. The submitted value is
+ * passed to TicketService.renameTicket, which sanitizes it into a channel slug.
+ */
+export function buildRenameModal(ticket: Ticket): ModalBuilder {
+  const nameInput = new TextInputBuilder()
+    .setCustomId(InputIds.Rename)
+    .setLabel("New channel name")
+    .setStyle(TextInputStyle.Short)
+    .setPlaceholder("e.g. billing-issue")
+    .setMinLength(1)
+    // Discord channel names are capped at 100 characters; the service further
+    // truncates sanitized slugs to 90.
+    .setMaxLength(90)
+    .setRequired(true);
+
+  return new ModalBuilder()
+    .setCustomId(CustomIds.RenameModal)
+    .setTitle(`Rename Ticket #${formatTicketNumber(ticket.number)}`)
+    .addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(nameInput));
+}
+
+/**
  * Builds the main ticket status embed shown on the intro/control message.
  * Status text and accent color reflect open/claimed/closed state.
  * For webhook-created tickets the owner is shown as "Opened automatically" to
@@ -153,8 +176,8 @@ export function buildTicketEmbed(ticket: Ticket): EmbedBuilder {
 }
 
 /**
- * Builds Claim/Close buttons for a ticket. Buttons are disabled once the
- * ticket is closed and the Claim button toggles label/style for claimed state.
+ * Builds Claim/Close/Rename buttons for a ticket. Buttons are disabled once
+ * the ticket is closed and the Claim button toggles label/style for claimed state.
  */
 export function buildTicketButtons(ticket: Ticket): ActionRowBuilder<ButtonBuilder>[] {
   const closed = ticket.status === "closed";
@@ -173,6 +196,12 @@ export function buildTicketButtons(ticket: Ticket): ActionRowBuilder<ButtonBuild
         .setLabel("Close Ticket")
         .setStyle(ButtonStyle.Danger)
         .setEmoji("🔒")
+        .setDisabled(closed),
+      new ButtonBuilder()
+        .setCustomId(CustomIds.RenameButton)
+        .setLabel("Rename Ticket")
+        .setStyle(ButtonStyle.Secondary)
+        .setEmoji("✏️")
         .setDisabled(closed),
     ),
   ];
