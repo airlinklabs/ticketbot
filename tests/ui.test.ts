@@ -4,22 +4,20 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ticketCommand } from "../src/commands.js";
+import { buildPanelRow, buildTicketButtons } from "../src/buttons/index.js";
+import { ticketCommand } from "../src/commands/index.js";
 import { CustomIds, InputIds } from "../src/constants.js";
-import type { GuildConfig, Ticket } from "../src/types.js";
 import {
   buildCloseLogEmbed,
   buildCloseResultEmbed,
   buildConfigEmbed,
-  buildOpenModal,
   buildPanelEmbed,
-  buildPanelRow,
-  buildRenameModal,
   buildStatsEmbed,
-  buildTicketButtons,
   buildTicketEmbed,
   buildTicketOpenedEmbed,
-} from "../src/ui.js";
+} from "../src/embeds/index.js";
+import { buildOpenModal, buildRenameModal } from "../src/modals/index.js";
+import type { GuildConfig, Ticket } from "../src/types.js";
 
 // Baseline open, unclaimed ticket used as a fixture for embed/button tests.
 const openTicket: Ticket = {

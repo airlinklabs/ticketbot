@@ -33,12 +33,12 @@ import {
   renderTranscriptHtml,
 } from "./transcript.js";
 import type { CloseTicketResult, GuildConfig, OpenTicketOptions, Ticket } from "./types.js";
+import { buildTicketButtons } from "./buttons/index.js";
 import {
   buildCloseLogEmbed,
   buildCloseNoticeEmbed,
-  buildTicketButtons,
   buildTicketEmbed,
-} from "./ui.js";
+} from "./embeds/index.js";
 import { buildTicketChannelName, formatTicketNumber, toChannelSlug } from "./utils.js";
 
 /**

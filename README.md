@@ -301,12 +301,15 @@ src/
 ├── import-json.ts    # Import legacy data/tickets.json into SQLite
 ├── test-webhook.ts   # Test notification payload builder and sender
 ├── test-webhook-cli.ts # CLI for sending test webhook notifications
-├── commands.ts       # /ticket slash command definition
-├── interactions.ts   # Command, button, and modal handlers
+├── commands/         # /ticket command definition and one file per subcommand
+├── buttons/          # Panel/ticket button builders and click handler
+├── modals/           # Open/close/rename modal builders and submit handlers
+├── embeds/           # One file per embed builder
+├── context.ts        # Shared interaction context and helpers
+├── interactions.ts   # Interaction router and error response boundary
 ├── service.ts        # Ticket business logic (open, claim, close, permissions)
 ├── store.ts          # Drizzle-backed ticket store
 ├── transcript.ts     # Message fetching, HTML rendering, file naming
-├── ui.ts             # Embeds, buttons, and modals
 ├── permissions.ts    # Admin/staff checks
 ├── channels.ts       # Channel type guards and lookups
 ├── utils.ts          # Slugs, ticket numbers, text truncation
