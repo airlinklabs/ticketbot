@@ -185,13 +185,27 @@ function writeJson(response: ServerResponse, status: number, body: Record<string
   response.end(JSON.stringify(body));
 }
 
-function hasValidAuthorization(request: IncomingMessage, secret: string): boolean {
+function describeAuthorizationFailure(request: IncomingMessage, secret: string): string | null {
   const authorization = request.headers.authorization;
-  if (!authorization?.startsWith("Bearer ")) return false;
+  if (typeof authorization !== "string" || authorization.trim().length === 0) {
+    return "missing Authorization header";
+  }
 
-  const supplied = Buffer.from(authorization.slice("Bearer ".length));
+  const match = /^Bearer\s+(.+)$/i.exec(authorization.trim());
+  if (!match) {
+    return 'expected "Authorization: Bearer <secret>"';
+  }
+
+  const token = (match[1] ?? "").trim();
+  const supplied = Buffer.from(token);
   const expected = Buffer.from(secret);
-  return supplied.length === expected.length && timingSafeEqual(supplied, expected);
+  if (supplied.length !== expected.length) {
+    return `token length mismatch (received ${supplied.length}, expected ${expected.length})`;
+  }
+  if (!timingSafeEqual(supplied, expected)) {
+    return "token does not match WEBHOOK_SECRET";
+  }
+  return null;
 }
 
 async function readJsonBody(request: IncomingMessage): Promise<unknown> {
@@ -240,7 +254,9 @@ export function startTicketWebhookServer(
         writeJson(response, 405, { error: "Method not allowed." });
         return;
       }
-      if (!hasValidAuthorization(request, options.secret)) {
+      const authorizationFailure = describeAuthorizationFailure(request, options.secret);
+      if (authorizationFailure) {
+        console.warn(`[webhook] Rejected unauthorized request: ${authorizationFailure}.`);
         writeJson(response, 401, { error: "Unauthorized." });
         return;
       }

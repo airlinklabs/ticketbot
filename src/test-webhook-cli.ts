@@ -29,6 +29,13 @@ async function main(): Promise<void> {
   const response = await sendTestWebhookNotification(request);
   if (!response.ok) {
     console.error(`[webhook-test] Request failed with HTTP ${response.status}.`);
+    if (response.status === 401) {
+      console.error(
+        `[webhook-test] Sent a bearer token of length ${request.secret.length}. ` +
+          "Check that WEBHOOK_SECRET matches the bot host exactly (no surrounding quotes) " +
+          "and that any reverse proxy forwards the Authorization header.",
+      );
+    }
     printJson(response.body);
     process.exitCode = 1;
     return;
