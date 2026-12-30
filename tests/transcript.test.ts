@@ -1,3 +1,7 @@
+/**
+ * Unit tests for transcript HTML rendering, filename generation, and escaping.
+ * Fixtures intentionally contain HTML/XSS-looking strings to verify escaping.
+ */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -8,6 +12,7 @@ import {
   type TranscriptEntry,
 } from "../src/transcript.js";
 
+/** Builds one transcript message entry with representative defaults. */
 function makeEntry(overrides: Partial<TranscriptEntry> = {}): TranscriptEntry {
   return {
     id: "100",
@@ -27,6 +32,7 @@ function makeEntry(overrides: Partial<TranscriptEntry> = {}): TranscriptEntry {
   };
 }
 
+/** Wraps entries in full transcript metadata, including HTML-sensitive text. */
 function makeData(entries: TranscriptEntry[] = [makeEntry()]): TranscriptData {
   return {
     meta: {
@@ -51,6 +57,7 @@ function makeData(entries: TranscriptEntry[] = [makeEntry()]): TranscriptData {
   };
 }
 
+// All five HTML-sensitive characters must be entity-encoded.
 test("escapeHtml escapes all HTML-sensitive characters", () => {
   assert.equal(
     escapeHtml(`<a href="x" data-y='z'>&</a>`),
@@ -58,6 +65,7 @@ test("escapeHtml escapes all HTML-sensitive characters", () => {
   );
 });
 
+// An empty ticket still produces a valid document with metadata + empty state.
 test("renderTranscriptHtml renders metadata and an empty state", () => {
   const html = renderTranscriptHtml(makeData([]));
 
@@ -69,6 +77,7 @@ test("renderTranscriptHtml renders metadata and an empty state", () => {
   assert.equal(html.includes("<script>alert(1)</script>"), false);
 });
 
+// User-provided content, embed fields, stickers, and unsafe URLs are escaped/filtered.
 test("renderTranscriptHtml escapes user content, embeds, stickers, and unsafe URLs", () => {
   const entry = makeEntry({
     content: "<script>alert('xss')</script>\nSecond line & more",
@@ -126,6 +135,7 @@ test("renderTranscriptHtml escapes user content, embeds, stickers, and unsafe UR
   assert.ok(html.includes("Resolved &lt;b&gt;nicely&lt;/b&gt; &amp; quickly"));
 });
 
+// Bot/system badges appear and empty message bodies omit the content wrapper.
 test("renderTranscriptHtml marks bot messages and limited history", () => {
   const data = makeData([makeEntry({ authorBot: true, system: true, content: "" })]);
   data.meta.limitedHistory = true;
@@ -138,6 +148,7 @@ test("renderTranscriptHtml marks bot messages and limited history", () => {
   assert.equal(html.includes('<div class="message-content">'), false);
 });
 
+// Filenames use padded numbers, ASCII slugs, and colon-free UTC timestamps.
 test("buildTranscriptFileName creates a deterministic, filesystem-safe name", () => {
   const date = new Date("2026-12-29T15:45:00.000Z");
   assert.equal(

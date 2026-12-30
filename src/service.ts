@@ -1,3 +1,11 @@
+/**
+ * Core ticket business logic.
+ *
+ * `TicketService` coordinates Discord API calls with persisted ticket state:
+ * creating private ticket channels, permission overwrites, claiming/closing,
+ * transcript generation and delivery, and cleanup of records whose channels
+ * disappeared. All user-facing validation errors are thrown as `UserError`.
+ */
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -33,10 +41,23 @@ import {
 } from "./ui.js";
 import { buildTicketChannelName, formatTicketNumber, toChannelSlug } from "./utils.js";
 
+/**
+ * Discord error code 10003 means "Unknown Channel" (channel was deleted).
+ * Used to treat already-gone channels as normal rather than fatal.
+ */
 function isUnknownChannelError(error: unknown): boolean {
   return error instanceof DiscordAPIError && error.code === 10003;
 }
 
+/**
+ * Stateful ticket operations shared by slash interactions and webhook events.
+ *
+ * Concurrency guards:
+ * - `pendingOpens` prevents the same member from starting two ticket creations
+ *   at once (which could race the per-user open-ticket limit).
+ * - `closingTickets` marks channels currently mid-close so duplicate close
+ *   actions and the ChannelDelete event don't double-process the same ticket.
+ */
 export class TicketService {
   private readonly pendingOpens = new Set<string>();
   private readonly closingTickets = new Set<string>();
@@ -47,6 +68,7 @@ export class TicketService {
     private readonly closeDelayMs: number = CLOSE_DELETE_DELAY_MS,
   ) {}
 
+  /** Returns the guild's configuration or throws a helpful setup error. */
   async requireConfig(guildId: string): Promise<GuildConfig> {
     const config = await this.store.getGuildConfig(guildId);
     if (!config) {
@@ -57,6 +79,21 @@ export class TicketService {
     return config;
   }
 
+  /**
+   * Creates a private ticket channel and intro/control message for a member.
+   *
+   * Options:
+   * - `externalId`: if a ticket with this webhook idempotency key already
+   *   exists in the guild, return it instead of creating another.
+   * - `enforceUserLimit`: webhook tickets pass false to bypass per-user caps.
+   * - `source`: "webhook" marks the ticket as opened automatically (no owner
+   *   mention in the intro message/embeds).
+   * - `openedById`: staff member opening on behalf of another member.
+   *
+   * Failure handling: if sending the intro message fails after the channel and
+   * DB row exist, the row is removed and the channel deleted before rethrowing
+   * so no orphaned ticket remains.
+   */
   async openTicket(
     guild: Guild,
     member: GuildMember,
@@ -68,6 +105,7 @@ export class TicketService {
     const subject = rawSubject.trim();
     const details = rawDetails.trim();
 
+    // Validate input lengths before allocating a number or creating a channel.
     if (subject.length === 0) {
       throw new UserError("Please enter a subject for your ticket.");
     }
@@ -78,16 +116,20 @@ export class TicketService {
       throw new UserError(`The details must be ${Limits.Details} characters or fewer.`);
     }
 
+    // Idempotency check for webhook retries: return the existing ticket.
     if (options.externalId) {
       const existing = await this.store.getTicketByExternalId(guild.id, options.externalId);
       if (existing) return existing;
     }
 
+    // Derive behavior flags from options; defaults mirror member-opened tickets.
     const enforceUserLimit = options.enforceUserLimit ?? true;
     const source = options.source ?? "discord";
     const automated = source === "webhook";
     const openedById = options.openedById ?? member.id;
     const openedForSomeoneElse = openedById !== member.id;
+
+    // Reject concurrent opens for the same guild+member before doing any work.
     const pendingKey = `${guild.id}:${member.id}`;
     if (this.pendingOpens.has(pendingKey)) {
       throw new UserError(
@@ -99,6 +141,8 @@ export class TicketService {
     this.pendingOpens.add(pendingKey);
 
     try {
+      // First clear out tickets whose channels vanished, so deleted channels
+      // don't count against the member's limit.
       await this.reconcileUserTickets(guild, member.id);
 
       const activeTickets = await this.store.getActiveTicketsForUser(guild.id, member.id);
@@ -115,6 +159,7 @@ export class TicketService {
         );
       }
 
+      // Resolve the configured staff role from cache or API; it must still exist.
       const staffRole =
         guild.roles.cache.get(config.staffRoleId) ??
         (await guild.roles.fetch(config.staffRoleId).catch(() => null));
@@ -129,6 +174,8 @@ export class TicketService {
         throw new Error("The bot user is not available yet.");
       }
 
+      // Resolve the optional parent category. If it was deleted, fall back to
+      // creating the channel at the server root with a warning.
       let category: CategoryChannel | null = null;
       if (config.categoryId) {
         const fetchedCategory = await guild.channels.fetch(config.categoryId).catch(() => null);
@@ -141,8 +188,16 @@ export class TicketService {
         }
       }
 
+      // Reserve the next number atomically before creating the channel.
       const ticketNumber = await this.store.allocateTicketNumber(guild.id);
       const ticketNumberLabel = formatTicketNumber(ticketNumber);
+
+      // Channel permission overwrites:
+      // - @everyone cannot see the ticket.
+      // - The bot needs send/read/embed/attach plus channel management to delete.
+      // - The owner gets standard conversation permissions.
+      // - Staff get conversation permissions plus message management.
+      // - If staff opened it on behalf of someone else, they also get access.
       const overwrites: OverwriteResolvable[] = [
         {
           id: guild.roles.everyone.id,
@@ -200,6 +255,8 @@ export class TicketService {
         });
       }
 
+      // Build channel creation parameters with topic/audit reason reflecting
+      // whether this was automated, on-behalf, or a regular member open.
       const createOptions: GuildChannelCreateOptions = {
         name: buildTicketChannelName(ticketNumber, member.user.username),
         type: ChannelType.GuildText,
@@ -240,9 +297,12 @@ export class TicketService {
         externalId: options.externalId ?? null,
       };
 
+      // Persist before sending the intro message so the channel is linked to a
+      // stored ticket even if the process crashes right after channel creation.
       await this.store.addTicket(ticket);
 
       try {
+        // Webhook tickets ping only staff; Discord tickets also ping the owner.
         const introMessage = await channel.send({
           content: automated ? `<@&${config.staffRoleId}>` : `${member} <@&${config.staffRoleId}>`,
           embeds: [buildTicketEmbed(ticket)],
@@ -254,6 +314,7 @@ export class TicketService {
         ticket.messageId = introMessage.id;
         await this.store.saveTicket(ticket);
       } catch (error) {
+        // Roll back both the DB row and the freshly created channel.
         await this.store.removeTicket(ticket.id).catch((removeError: unknown) => {
           console.error("[ticket] Failed to roll back ticket record after a send failure:", removeError);
         });
@@ -265,14 +326,21 @@ export class TicketService {
 
       return ticket;
     } finally {
+      // Always release the per-member lock, including on validation failures.
       this.pendingOpens.delete(pendingKey);
     }
   }
 
+  /** Looks up a ticket by webhook idempotency key (open or closed). */
   async getTicketByExternalId(guildId: string, externalId: string): Promise<Ticket | undefined> {
     return this.store.getTicketByExternalId(guildId, externalId);
   }
 
+  /**
+   * Toggles the claim state of the ticket in `channelId` for a staff actor.
+   * Claiming assigns it to the actor; clicking again unclaims it. Another
+   * staff member's claim cannot be overridden.
+   */
   async claimTicket(
     guild: Guild,
     channelId: string,
@@ -295,6 +363,8 @@ export class TicketService {
     try {
       await this.store.saveTicket(ticket);
     } catch (error) {
+      // Restore in-memory state if persistence fails so callers don't see a
+      // claimed ticket that was never saved.
       ticket.claimedBy = previousClaim;
       throw error;
     }
@@ -314,6 +384,7 @@ export class TicketService {
       if (!(channel instanceof TextChannel) || guild.client.user === null) return;
 
       const message = await channel.messages.fetch(ticket.messageId);
+      // Only edit messages authored by this bot.
       if (message.author.id !== guild.client.user.id) return;
 
       await message.edit({
@@ -322,10 +393,15 @@ export class TicketService {
         allowedMentions: { parse: [] },
       });
     } catch (error) {
+      // Refreshing is cosmetic; failing to edit should not fail the command.
       console.warn(`[ticket] Could not refresh the control message for ${ticket.id}:`, error);
     }
   }
 
+  /**
+   * Resolves the active ticket for a channel and verifies the actor may close
+   * it: either the ticket owner or a staff member.
+   */
   async getClosableTicket(guild: Guild, channelId: string, actor: GuildMember): Promise<Ticket> {
     const ticket = await this.requireActiveTicket(guild.id, channelId);
     const config = await this.store.getGuildConfig(guild.id);
@@ -337,6 +413,11 @@ export class TicketService {
     return ticket;
   }
 
+  /**
+   * Grants an extra member explicit channel access to a ticket.
+   * Rejects owners, the bot, bots, the actor themselves, and anyone who
+   * already has access via staff role/owner status or a prior overwrite.
+   */
   async addParticipant(
     guild: Guild,
     channelId: string,
@@ -386,6 +467,11 @@ export class TicketService {
     return ticket;
   }
 
+  /**
+   * Revokes an explicitly added member's channel access.
+   * Staff with role permissions are not affected because they don't have an
+   * explicit overwrite; owner and bot cannot be removed.
+   */
   async removeParticipant(
     guild: Guild,
     channelId: string,
@@ -420,6 +506,11 @@ export class TicketService {
     return ticket;
   }
 
+  /**
+   * Sanitizes a requested channel name into an ASCII slug and renames the
+   * ticket channel. Owner or staff only; returns `changed: false` when the
+   * slug already matches the current name.
+   */
   async renameTicket(
     guild: Guild,
     channelId: string,
@@ -449,6 +540,10 @@ export class TicketService {
     return { name, changed: true };
   }
 
+  /**
+   * Closes a ticket once. The `closingTickets` guard makes concurrent close
+   * attempts (slash command + button, or repeated clicks) fail cleanly.
+   */
   async closeTicket(
     guild: Guild,
     channelId: string,
@@ -475,11 +570,13 @@ export class TicketService {
    * open a new one.
    */
   async handleChannelDeleted(channelId: string): Promise<void> {
+    // Channels deleted by performClose are already handled; ignore that event.
     if (this.closingTickets.has(channelId)) return;
 
     const ticket = await this.store.getActiveTicketByChannel(channelId);
     if (!ticket) return;
 
+    // Snapshot fields so a failed save can restore in-memory state.
     const previous = {
       status: ticket.status,
       closedAt: ticket.closedAt,
@@ -513,10 +610,12 @@ export class TicketService {
     try {
       channels = await guild.channels.fetch();
     } catch (error) {
+      // Missing permissions/failed fetch: skip reconciliation rather than crash startup.
       console.warn(`[ticket] Could not list channels for startup reconciliation in ${guild.id}:`, error);
       return;
     }
 
+    // Collect tickets to close and their previous state for rollback.
     const cleanup: {
       ticket: Ticket;
       previous: Pick<Ticket, "status" | "closedAt" | "closedBy" | "closeReason">;
@@ -552,6 +651,7 @@ export class TicketService {
         `[ticket] Marked ${cleanup.length} ticket(s) closed in guild ${guild.id} because their channels no longer exist.`,
       );
     } catch (error) {
+      // Restore all mutated ticket objects if any save failed.
       for (const { ticket, previous } of cleanup) {
         Object.assign(ticket, previous);
       }
@@ -559,6 +659,15 @@ export class TicketService {
     }
   }
 
+  /**
+   * Performs the actual close flow for an already-authorized ticket:
+   * 1. Fetch the ticket channel (handle already-deleted channels gracefully).
+   * 2. Fetch message history and build the HTML transcript.
+   * 3. Save a local backup copy (best effort).
+   * 4. Persist closed state and refresh the ticket control message.
+   * 5. Post the log embed + transcript attachment to the configured log channel.
+   * 6. Post a close notice and schedule delayed channel deletion if permitted.
+   */
   private async performClose(
     guild: Guild,
     ticket: Ticket,
@@ -567,8 +676,10 @@ export class TicketService {
   ): Promise<CloseTicketResult> {
     const config = await this.store.getGuildConfig(guild.id);
     const logChannelId = config?.logChannelId ?? null;
+    // Reasons are optional and truncated to the configured limit.
     const reason = rawReason.trim().slice(0, Limits.CloseReason) || null;
 
+    // Fetch the channel; 10003 means it was already deleted, which is fine.
     let channel: TextChannel | null = null;
     try {
       const fetched = await guild.channels.fetch(ticket.channelId);
@@ -582,6 +693,7 @@ export class TicketService {
       }
     }
 
+    // Channel already gone: just persist closed state and return a partial result.
     if (!channel) {
       await this.applyClosedState(ticket, actor.id, reason);
       return {
@@ -600,6 +712,7 @@ export class TicketService {
     try {
       messages = await fetchTranscriptMessages(channel, Limits.TranscriptMessages);
     } catch (error) {
+      // Handle the race where the channel disappears between fetch and read.
       if (isUnknownChannelError(error)) {
         await this.applyClosedState(ticket, actor.id, reason);
         return {
@@ -614,6 +727,7 @@ export class TicketService {
         };
       }
 
+      // Any other read error likely means missing Read Message History.
       console.error(`[ticket] Failed to fetch transcript messages for ${ticket.id}:`, error);
       throw new UserError(
         "I couldn't read this ticket's messages to build the transcript. Check my Read Message History permission and try again.",
@@ -622,6 +736,7 @@ export class TicketService {
 
     const generatedAt = new Date();
     const closedAt = generatedAt.toISOString();
+    // Look up display names for the owner and claimer; missing members are okay.
     const [owner, claimedMember] = await Promise.all([
       guild.members.fetch(ticket.ownerId).catch(() => null),
       ticket.claimedBy ? guild.members.fetch(ticket.claimedBy).catch(() => null) : Promise.resolve(null),
@@ -647,11 +762,13 @@ export class TicketService {
         closedByName: actor.displayName,
         closeReason: reason,
         generatedAt: closedAt,
+        // The history fetch capped at this limit, so the transcript may omit older messages.
         limitedHistory: messages.length >= Limits.TranscriptMessages,
       },
       entries: messages.map(messageToTranscriptEntry),
     });
 
+    // Local backup failure is non-fatal; the transcript still posts to Discord.
     const transcriptFilePath = await this.saveTranscriptFile(transcriptFileName, transcriptHtml);
     await this.applyClosedState(ticket, actor.id, reason, closedAt);
     await this.refreshTicketMessage(guild, ticket);
@@ -671,6 +788,7 @@ export class TicketService {
               }),
             ],
             files: [
+              // Attach the rendered HTML, buffered from the same string saved locally.
               new AttachmentBuilder(Buffer.from(transcriptHtml, "utf8"), {
                 name: transcriptFileName,
                 description: `Transcript for ticket #${formatTicketNumber(ticket.number)}`,
@@ -680,11 +798,13 @@ export class TicketService {
           });
           logDelivered = true;
         } catch (error) {
+          // Log failure is reported in the close result rather than aborting close.
           console.error(`[ticket] Failed to post transcript for ${ticket.id} to log channel:`, error);
         }
       }
     }
 
+    // Determine whether the bot can delete the channel before promising it.
     const me =
       guild.members.me ??
       (guild.client.user
@@ -694,6 +814,7 @@ export class TicketService {
       me !== null &&
       (channel.permissionsFor(me)?.has(PermissionFlagsBits.ManageChannels) ?? false);
 
+    // Post the in-channel notice before any delayed deletion.
     await channel
       .send({
         embeds: [buildCloseNoticeEmbed(ticket, actor.id, reason, canDelete)],
@@ -709,6 +830,7 @@ export class TicketService {
       const timer = setTimeout(() => {
         void this.deleteClosedChannel(channel, actor.user.tag);
       }, this.closeDelayMs);
+      // Do not keep the process alive solely for a pending channel deletion.
       timer.unref();
     }
 
@@ -724,6 +846,10 @@ export class TicketService {
     };
   }
 
+  /**
+   * Updates a ticket's closed fields and persists them, rolling the in-memory
+   * object back if the database write fails.
+   */
   private async applyClosedState(
     ticket: Ticket,
     closedById: string,
@@ -750,6 +876,11 @@ export class TicketService {
     }
   }
 
+  /**
+   * Writes a transcript backup file under the configured transcripts directory.
+   * Creates the directory as needed and returns the absolute path, or null if
+   * writing failed (for example read-only filesystem).
+   */
   private async saveTranscriptFile(fileName: string, html: string): Promise<string | null> {
     const filePath = path.join(this.transcriptsDir, fileName);
     try {
@@ -762,6 +893,12 @@ export class TicketService {
     }
   }
 
+  /**
+   * Deletes a closed ticket channel after the configured delay. Re-fetches the
+   * channel first so an already-deleted channel is a silent no-op. If deletion
+   * fails (missing permission/API error), posts an explanatory message so staff
+   * know to remove the channel manually.
+   */
   private async deleteClosedChannel(channel: TextChannel, closedByTag: string): Promise<void> {
     try {
       let current;
@@ -785,6 +922,11 @@ export class TicketService {
     }
   }
 
+  /**
+   * Requires an open ticket in this channel/guild. Distinguishes closed
+   * tickets ("already been closed") from unrelated channels ("isn't an open
+   * ticket") so error messages are actionable.
+   */
   private async requireActiveTicket(guildId: string, channelId: string): Promise<Ticket> {
     if (this.closingTickets.has(channelId)) {
       throw new UserError("This ticket is already being closed.");
@@ -800,6 +942,7 @@ export class TicketService {
     throw new UserError("This channel isn't an open ticket.");
   }
 
+  /** Fetches the ticket channel and ensures it is still a guild text channel. */
   private async requireTextChannel(guild: Guild, ticket: Ticket): Promise<TextChannel> {
     const channel = await guild.channels.fetch(ticket.channelId).catch(() => null);
     if (!(channel instanceof TextChannel)) {
@@ -816,6 +959,7 @@ export class TicketService {
     const activeTickets = await this.store.getActiveTicketsForUser(guild.id, userId);
     if (activeTickets.length === 0) return;
 
+    // Collect stale tickets and save previous state for rollback on DB errors.
     const cleanup: {
       ticket: Ticket;
       previous: Pick<Ticket, "status" | "closedAt" | "closedBy" | "closeReason">;
@@ -828,10 +972,12 @@ export class TicketService {
       try {
         channel = await guild.channels.fetch(ticket.channelId);
       } catch (error) {
+        // API hiccup: keep the ticket open and let the limit check decide.
         console.warn(`[ticket] Could not check ticket channel ${ticket.channelId}:`, error);
         continue;
       }
 
+      // Only an explicit null indicates the channel no longer exists.
       if (channel === null) {
         cleanup.push({
           ticket,
@@ -856,6 +1002,7 @@ export class TicketService {
         await this.store.saveTicket(ticket);
       }
     } catch (error) {
+      // Restore all mutated ticket objects if persistence failed.
       for (const { ticket, previous } of cleanup) {
         Object.assign(ticket, previous);
       }

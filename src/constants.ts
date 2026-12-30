@@ -1,3 +1,14 @@
+/**
+ * Shared identifiers, colors, limits, and timing constants.
+ *
+ * Keeping these values in one module prevents interaction handlers and UI
+ * builders from drifting apart on custom IDs or validation limits.
+ */
+
+/**
+ * Custom IDs attached to buttons and modals. Discord routes interactions back
+ * to handlers by these strings, so they must remain stable across restarts.
+ */
 export const CustomIds = {
   OpenButton: "ticket:open",
   OpenModal: "ticket:open-modal",
@@ -6,12 +17,14 @@ export const CustomIds = {
   CloseModal: "ticket:close-modal",
 } as const;
 
+/** Text input IDs used inside the open and close modals. */
 export const InputIds = {
   Subject: "subject",
   Details: "details",
   CloseReason: "reason",
 } as const;
 
+/** Embed accent colors chosen from Discord's standard visual palette. */
 export const Colors = {
   Brand: 0x5865f2,
   Success: 0x57f287,
@@ -20,6 +33,10 @@ export const Colors = {
   Neutral: 0x99aab5,
 } as const;
 
+/**
+ * User-facing length limits. Discord imposes its own component limits, but
+ * enforcing smaller bounds here keeps embeds readable and storage predictable.
+ */
 export const Limits = {
   Subject: 100,
   Details: 1000,
@@ -27,7 +44,11 @@ export const Limits = {
   TranscriptMessages: 5000,
 } as const;
 
+/** Delay before deleting a closed ticket channel so users can see the notice. */
 export const CLOSE_DELETE_DELAY_MS = 5000;
 
+/** HTTP route path exposed by the built-in webhook receiver. */
 export const WEBHOOK_PATH = "/webhooks/tickets";
+
+/** Default listener port when WEBHOOK_PORT is not configured. */
 export const DEFAULT_WEBHOOK_PORT = 3001;

@@ -1,3 +1,11 @@
+/**
+ * Discord embed, button, and modal builders.
+ *
+ * UI construction is kept pure: every builder takes domain objects/strings and
+ * returns Discord.js components without touching the API. That makes embeds
+ * easy to unit test (via `.toJSON()`) and keeps interaction handlers focused on
+ * flow control rather than formatting.
+ */
 import {
   ActionRowBuilder,
   ButtonBuilder,
@@ -17,10 +25,12 @@ import type {
 } from "./types.js";
 import { formatTicketNumber, truncateText } from "./utils.js";
 
+// Defaults used when /ticket panel is posted without custom text.
 const DEFAULT_PANEL_TITLE = "Support Tickets";
 const DEFAULT_PANEL_DESCRIPTION =
   "Need help? Click **Open Ticket** below and tell us what you need.\n\nA private channel will be created where you can talk with our support team.";
 
+/** Builds the public panel embed shown in the configured ticket channel. */
 export function buildPanelEmbed(
   title?: string | null,
   description?: string | null,
@@ -31,9 +41,11 @@ export function buildPanelEmbed(
     .setDescription(description?.trim() || DEFAULT_PANEL_DESCRIPTION);
 }
 
+/** Builds the one-button action row attached to the ticket panel. */
 export function buildPanelRow(): ActionRowBuilder<ButtonBuilder> {
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder()
+      // Stable custom ID lets interactions.ts route clicks to the open modal.
       .setCustomId(CustomIds.OpenButton)
       .setLabel("Open Ticket")
       .setStyle(ButtonStyle.Primary)
@@ -41,7 +53,9 @@ export function buildPanelRow(): ActionRowBuilder<ButtonBuilder> {
   );
 }
 
+/** Builds the modal shown when a member clicks "Open Ticket". */
 export function buildOpenModal(): ModalBuilder {
+  // Subject is required and capped by Limits.Subject.
   const subjectInput = new TextInputBuilder()
     .setCustomId(InputIds.Subject)
     .setLabel("Subject")
@@ -51,6 +65,7 @@ export function buildOpenModal(): ModalBuilder {
     .setMaxLength(Limits.Subject)
     .setRequired(true);
 
+  // Details are optional; paragraph style gives the user a larger text box.
   const detailsInput = new TextInputBuilder()
     .setCustomId(InputIds.Details)
     .setLabel("Details (optional)")
@@ -63,11 +78,13 @@ export function buildOpenModal(): ModalBuilder {
     .setCustomId(CustomIds.OpenModal)
     .setTitle("Open a Support Ticket")
     .addComponents(
+      // Each text input must sit in its own action row.
       new ActionRowBuilder<TextInputBuilder>().addComponents(subjectInput),
       new ActionRowBuilder<TextInputBuilder>().addComponents(detailsInput),
     );
 }
 
+/** Builds the close confirmation modal, including the ticket number in its title. */
 export function buildCloseModal(ticket: Ticket): ModalBuilder {
   const reasonInput = new TextInputBuilder()
     .setCustomId(InputIds.CloseReason)
@@ -83,6 +100,12 @@ export function buildCloseModal(ticket: Ticket): ModalBuilder {
     .addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(reasonInput));
 }
 
+/**
+ * Builds the main ticket status embed shown on the intro/control message.
+ * Status text and accent color reflect open/claimed/closed state.
+ * For webhook-created tickets the owner is shown as "Opened automatically" to
+ * avoid pinging or exposing a specific member as the opener.
+ */
 export function buildTicketEmbed(ticket: Ticket): EmbedBuilder {
   const status =
     ticket.status === "closed"
@@ -91,6 +114,7 @@ export function buildTicketEmbed(ticket: Ticket): EmbedBuilder {
         ? "Open · Claimed"
         : "Open · Unclaimed";
 
+  // Webhook tickets are automated; Discord tickets mention their owner.
   const openedByValue =
     ticket.source === "webhook" ? "Opened automatically" : `<@${ticket.ownerId}>`;
   const fields = [
@@ -102,6 +126,7 @@ export function buildTicketEmbed(ticket: Ticket): EmbedBuilder {
     },
     { name: "Status", value: status, inline: true },
   ];
+  // Only add the on-behalf field when a staff member opened it for someone else.
   if (ticket.openedById && ticket.openedById !== ticket.ownerId) {
     fields.push({
       name: "Opened on behalf by",
@@ -127,6 +152,10 @@ export function buildTicketEmbed(ticket: Ticket): EmbedBuilder {
     .setTimestamp(new Date(ticket.createdAt));
 }
 
+/**
+ * Builds Claim/Close buttons for a ticket. Buttons are disabled once the
+ * ticket is closed and the Claim button toggles label/style for claimed state.
+ */
 export function buildTicketButtons(ticket: Ticket): ActionRowBuilder<ButtonBuilder>[] {
   const closed = ticket.status === "closed";
   const claimed = ticket.claimedBy !== null;
@@ -149,6 +178,11 @@ export function buildTicketButtons(ticket: Ticket): ActionRowBuilder<ButtonBuild
   ];
 }
 
+/**
+ * Builds the ephemeral confirmation shown to whoever opened a ticket.
+ * When opened on behalf of another member, the wording links to that owner
+ * and explains how staff can claim it; otherwise it addresses the owner.
+ */
 export function buildTicketOpenedEmbed(ticket: Ticket, forUserId?: string): EmbedBuilder {
   const description =
     forUserId && forUserId !== ticket.ownerId
@@ -160,12 +194,14 @@ export function buildTicketOpenedEmbed(ticket: Ticket, forUserId?: string): Embe
     .setDescription(description);
 }
 
+/** Confirms where the persistent ticket panel was posted. */
 export function buildPanelPostedEmbed(channelId: string): EmbedBuilder {
   return new EmbedBuilder()
     .setColor(Colors.Success)
     .setDescription(`The ticket panel has been posted in <#${channelId}>.`);
 }
 
+/** Ephemeral error embed shown for validation failures and unexpected errors. */
 export function buildErrorEmbed(message: string): EmbedBuilder {
   return new EmbedBuilder()
     .setColor(Colors.Danger)
@@ -173,6 +209,7 @@ export function buildErrorEmbed(message: string): EmbedBuilder {
     .setDescription(message);
 }
 
+/** Summarizes the saved configuration after `/ticket config`. */
 export function buildConfigEmbed(config: GuildConfig, updated: boolean): EmbedBuilder {
   return new EmbedBuilder()
     .setColor(Colors.Success)
@@ -198,6 +235,7 @@ export function buildConfigEmbed(config: GuildConfig, updated: boolean): EmbedBu
     .setFooter({ text: "Post the panel with /ticket panel" });
 }
 
+/** Displays aggregate ticket counts returned by `TicketStore.getStats`. */
 export function buildStatsEmbed(stats: TicketStats): EmbedBuilder {
   return new EmbedBuilder()
     .setColor(Colors.Brand)
@@ -211,6 +249,11 @@ export function buildStatsEmbed(stats: TicketStats): EmbedBuilder {
     );
 }
 
+/**
+ * Builds the notice posted inside the ticket channel before it is deleted.
+ * The closing text explains whether the channel will be removed or left behind
+ * when the bot lacks Manage Channels permission.
+ */
 export function buildCloseNoticeEmbed(
   ticket: Ticket,
   closedById: string,
@@ -232,6 +275,11 @@ export function buildCloseNoticeEmbed(
     .setFooter({ text: `Ticket ID ${ticket.id}` });
 }
 
+/**
+ * Builds the log embed posted to the configured log channel when a ticket
+ * closes. Includes ticket metadata, closer details, message count, and the
+ * transcript filename for server-side record keeping.
+ */
 export function buildCloseLogEmbed(
   ticket: Ticket,
   closedBy: GuildMember,
@@ -248,6 +296,7 @@ export function buildCloseLogEmbed(
       },
       {
         name: "Opened by",
+        // Match the ticket embed: webhook-created tickets are automated.
         value: ticket.source === "webhook" ? "Opened automatically" : `<@${ticket.ownerId}>`,
         inline: true,
       },
@@ -279,10 +328,16 @@ export function buildCloseLogEmbed(
     .setTimestamp(new Date(ticket.closedAt ?? Date.now()));
 }
 
+/**
+ * Builds the ephemeral summary shown in the channel after closing, explaining
+ * exactly what happened to the transcript, log post, and channel deletion so
+ * staff can tell whether a permission/config issue prevented delivery.
+ */
 export function buildCloseResultEmbed(result: CloseTicketResult): EmbedBuilder {
   const { ticket } = result;
   const hasTranscript = result.transcriptFileName !== null;
 
+  // Transcript status: filename, or a note that the channel was already gone.
   let transcriptValue = hasTranscript
     ? `\`${result.transcriptFileName}\``
     : "Unavailable — the ticket channel no longer existed.";
@@ -290,6 +345,7 @@ export function buildCloseResultEmbed(result: CloseTicketResult): EmbedBuilder {
     transcriptValue += "\nSaved on the bot host as a backup.";
   }
 
+  // Log delivery outcome: posted, failed, or no log channel configured.
   let logValue: string;
   if (result.logDelivered && result.logChannelId) {
     logValue = `Posted to <#${result.logChannelId}>`;
@@ -299,6 +355,7 @@ export function buildCloseResultEmbed(result: CloseTicketResult): EmbedBuilder {
     logValue = "No log channel configured. Transcript kept locally.";
   }
 
+  // Channel cleanup outcome: already gone, scheduled deletion, or left in place.
   let channelValue: string;
   if (!result.channelExisted) {
     channelValue = "Channel was already gone";

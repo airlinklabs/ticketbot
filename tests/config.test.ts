@@ -1,18 +1,27 @@
+/**
+ * Tests for environment configuration loading.
+ * Each test injects a fake environment object so the developer's real `.env`
+ * never affects validation results.
+ */
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 import { loadConfig } from "../src/config.js";
 
+// Minimal valid environment: only DISCORD_TOKEN is required.
 const baseEnv = {
   DISCORD_TOKEN: "test-token",
 };
 
+// Missing or whitespace-only tokens must fail fast at startup.
 test("loadConfig requires DISCORD_TOKEN", () => {
   assert.throws(() => loadConfig({}), /DISCORD_TOKEN is missing/);
   assert.throws(() => loadConfig({ DISCORD_TOKEN: "   " }), /DISCORD_TOKEN is missing/);
 });
 
+// With only the token set, every optional setting gets its documented default.
 test("loadConfig applies defaults for optional settings", () => {
+  // Defaults are deterministic regardless of the current working directory.
   const config = loadConfig(baseEnv);
   assert.equal(config.token, "test-token");
   assert.equal(config.databasePath, path.resolve("./data/tickets.sqlite"));
@@ -24,6 +33,7 @@ test("loadConfig applies defaults for optional settings", () => {
   assert.equal(config.webhookOwnerId, null);
 });
 
+// Explicit values override defaults and paths are resolved to absolute paths.
 test("loadConfig reads explicit optional settings", () => {
   const config = loadConfig({
     ...baseEnv,
@@ -45,6 +55,7 @@ test("loadConfig reads explicit optional settings", () => {
   assert.equal(config.webhookOwnerId, "345678901234567890");
 });
 
+// Malformed IDs, booleans, ports, and owner IDs should throw clear errors.
 test("loadConfig validates GUILD_ID and boolean values", () => {
   assert.throws(
     () => loadConfig({ ...baseEnv, GUILD_ID: "not-a-snowflake" }),

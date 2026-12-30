@@ -1,3 +1,8 @@
+/**
+ * Tests for webhook payload parsing and the HTTP receiver.
+ * Receiver tests boot the real HTTP server on an ephemeral port with stubbed
+ * Discord client/service objects so no network/Discord access is needed.
+ */
 import assert from "node:assert/strict";
 import { Client, Collection } from "discord.js";
 import { test } from "node:test";
@@ -6,6 +11,7 @@ import type { TicketStore } from "../src/store.js";
 import type { Ticket } from "../src/types.js";
 import { parseTicketWebhookEvent, startTicketWebhookServer } from "../src/webhook.js";
 
+// Representative radar notification used by parser and receiver tests.
 const scanFindingPayload = {
   kind: "scan.finding",
   severity: "critical",
@@ -19,6 +25,7 @@ const scanFindingPayload = {
   url: "https://free.hyper-krank.eu/admin/radar",
 };
 
+// Generic ticket payloads normalize optional fields and trim external IDs.
 test("webhook event parser validates and normalizes ticket input", () => {
   assert.deepEqual(
     parseTicketWebhookEvent({
@@ -37,6 +44,7 @@ test("webhook event parser validates and normalizes ticket input", () => {
   );
 });
 
+// Malformed IDs, blank subjects, and non-string details produce validation errors.
 test("webhook event parser rejects invalid identities and fields", () => {
   assert.throws(
     () => parseTicketWebhookEvent({ guildId: "guild", userId: "user", subject: "Help" }),
@@ -63,6 +71,7 @@ test("webhook event parser rejects invalid identities and fields", () => {
   );
 });
 
+// Radar scan.findings map title->subject and compose readable details.
 test("webhook event parser accepts radar scan.finding notifications", () => {
   const event = parseTicketWebhookEvent(scanFindingPayload);
   assert.equal(event.subject, "Suspicious files on Test-evoker");
@@ -75,6 +84,7 @@ test("webhook event parser accepts radar scan.finding notifications", () => {
   assert.match(event.details ?? "", /\[View in radar\]\(https:\/\/free\.hyper-krank\.eu\/admin\/radar\)/);
 });
 
+// Titles are required and non-http(s) URLs are dropped from details.
 test("scan.finding parser rejects missing titles and skips unsafe links", () => {
   assert.throws(
     () => parseTicketWebhookEvent({ kind: "scan.finding", body: "No title" }),
@@ -87,9 +97,11 @@ test("scan.finding parser rejects missing titles and skips unsafe links", () => 
   assert.doesNotMatch(event.details ?? "", /javascript:/);
 });
 
+// End-to-end receiver flow: HTTP POST -> parse -> resolve guild/owner -> openTicket.
 test("webhook receiver creates a ticket from a scan.finding payload", async () => {
   const guildId = "123456789012345678";
   const ownerId = "692104910229078066";
+  // Minimal Discord client stubs: one cached guild whose owner is the default user.
   const fakeGuild = {
     id: guildId,
     members: {
@@ -107,6 +119,7 @@ test("webhook receiver creates a ticket from a scan.finding payload", async () =
     },
   } as unknown as Client;
 
+  // Capture the arguments passed from the webhook layer into TicketService.
   let captured:
     | {
         ownerId: string;
@@ -151,12 +164,14 @@ test("webhook receiver creates a ticket from a scan.finding payload", async () =
     },
   } as unknown as TicketService;
 
+  // Port 0 asks the OS for an ephemeral port to avoid conflicts in CI/tests.
   const receiver = await startTicketWebhookServer(fakeClient, fakeService, {
     host: "127.0.0.1",
     port: 0,
   });
 
   try {
+    // No Authorization header: the receiver is intentionally unauthenticated.
     const response = await fetch(`http://127.0.0.1:${receiver.port}/webhooks/tickets`, {
       method: "POST",
       headers: {

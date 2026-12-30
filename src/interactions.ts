@@ -1,3 +1,12 @@
+/**
+ * Discord interaction routing and handlers.
+ *
+ * All slash commands (`/ticket ...`), panel/button clicks, and modal submits
+ * enter through `handleInteraction`. Handlers fetch/validate the acting member,
+ * check permissions, then delegate state changes to `TicketService` or
+ * `TicketStore`. Expected problems are thrown as `UserError` so the index.ts
+ * error boundary can show a safe message to the user.
+ */
 import {
   CategoryChannel,
   MessageFlags,
@@ -31,11 +40,17 @@ import {
 } from "./ui.js";
 import { formatTicketNumber } from "./utils.js";
 
+/** Dependencies injected into every interaction handler. */
 export interface BotContext {
   store: TicketStore;
   service: TicketService;
 }
 
+/**
+ * Fetches the interacting member from the guild.
+ * Discord interactions include user data even after a member leaves, so this
+ * also guarantees role/permission checks have a live GuildMember to inspect.
+ */
 async function fetchActor(guild: Guild, userId: string): Promise<GuildMember> {
   try {
     return await guild.members.fetch(userId);
@@ -44,6 +59,11 @@ async function fetchActor(guild: Guild, userId: string): Promise<GuildMember> {
   }
 }
 
+/**
+ * Reads an optional text input from a modal.
+ * Discord throws when a component ID is missing, so expected optional/failed
+ * lookups collapse to an empty string instead of aborting the interaction.
+ */
 function getOptionalTextInput(interaction: ModalSubmitInteraction, customId: string): string {
   try {
     return interaction.fields.getTextInputValue(customId).trim();
@@ -52,10 +72,12 @@ function getOptionalTextInput(interaction: ModalSubmitInteraction, customId: str
   }
 }
 
+/** Top-level interaction dispatcher used by the client's InteractionCreate event. */
 export async function handleInteraction(
   interaction: BaseInteraction,
   context: BotContext,
 ): Promise<void> {
+  // Slash commands (currently only /ticket).
   if (interaction.isChatInputCommand()) {
     if (interaction.commandName === "ticket") {
       await handleTicketCommand(interaction, context);
@@ -63,11 +85,13 @@ export async function handleInteraction(
     return;
   }
 
+  // Persistent ticket panel and ticket-control buttons.
   if (interaction.isButton()) {
     await handleButtonInteraction(interaction, context);
     return;
   }
 
+  // Open/close modals; unknown modals are ignored.
   if (interaction.isModalSubmit()) {
     if (
       interaction.customId === CustomIds.OpenModal ||
@@ -78,10 +102,12 @@ export async function handleInteraction(
   }
 }
 
+/** Handles every `/ticket` subcommand, routing to its corresponding flow. */
 async function handleTicketCommand(
   interaction: ChatInputCommandInteraction,
   context: BotContext,
 ): Promise<void> {
+  // All ticket features rely on server channels/roles, so reject DMs.
   if (!interaction.inCachedGuild()) {
     throw new UserError("The `/ticket` command can only be used inside a server.");
   }
@@ -91,6 +117,7 @@ async function handleTicketCommand(
 
   switch (subcommand) {
     case "open": {
+      // Staff-only: open a ticket owned by another (non-bot) member.
       const actor = await fetchActor(guild, interaction.user.id);
       const config = await context.store.getGuildConfig(guild.id);
       if (!isStaff(actor, config)) {
@@ -109,6 +136,7 @@ async function handleTicketCommand(
       const subject = interaction.options.getString("subject", true);
       const details = interaction.options.getString("details") ?? "";
 
+      // Defer because channel creation can take longer than Discord's 3s reply window.
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       const ticket = await context.service.openTicket(guild, target, subject, details, {
         openedById: actor.id,
@@ -121,6 +149,7 @@ async function handleTicketCommand(
     }
 
     case "panel": {
+      // Server managers post the persistent Open Ticket panel to a channel.
       const actor = await fetchActor(guild, interaction.user.id);
       if (!isAdministrator(actor)) {
         throw new UserError("You need the **Manage Server** permission to post the ticket panel.");
@@ -135,6 +164,7 @@ async function handleTicketCommand(
       const title = interaction.options.getString("title");
       const description = interaction.options.getString("description");
 
+      // Send the public panel first; only confirm to the invoker after it succeeds.
       await targetChannel.send({
         embeds: [buildPanelEmbed(title, description)],
         components: [buildPanelRow()],
@@ -149,11 +179,13 @@ async function handleTicketCommand(
     }
 
     case "config": {
+      // Server managers configure staff role, category, log channel, and limits.
       const actor = await fetchActor(guild, interaction.user.id);
       if (!isAdministrator(actor)) {
         throw new UserError("You need the **Manage Server** permission to configure tickets.");
       }
 
+      // Validate the staff role cannot be @everyone or an integration-managed role.
       const staffRole = interaction.options.getRole("staff_role", true);
       if (staffRole.id === guild.id) {
         throw new UserError("The @everyone role cannot be used as the staff role.");
@@ -162,6 +194,7 @@ async function handleTicketCommand(
         throw new UserError("Choose a regular role, not a role managed by an integration or bot.");
       }
 
+      // Channels must be the type the bot actually supports for that purpose.
       const category = interaction.options.getChannel("category");
       if (category !== null && !(category instanceof CategoryChannel)) {
         throw new UserError("The ticket category must be a server category.");
@@ -175,6 +208,7 @@ async function handleTicketCommand(
       const maxOpen = interaction.options.getInteger("max_open");
       const clearCategory = interaction.options.getBoolean("clear_category") ?? false;
       const clearLog = interaction.options.getBoolean("clear_log") ?? false;
+      // Passing both a channel and its "clear" flag is ambiguous, so reject it.
       if (clearCategory && category !== null) {
         throw new UserError("Choose either a ticket `category` or `clear_category`, not both.");
       }
@@ -182,6 +216,7 @@ async function handleTicketCommand(
         throw new UserError("Choose either a `log_channel` or `clear_log`, not both.");
       }
 
+      // Omitted options preserve previous values; clear flags reset to null.
       const previous = await context.store.getGuildConfig(guild.id);
       const config: GuildConfig = {
         staffRoleId: staffRole.id,
@@ -200,12 +235,14 @@ async function handleTicketCommand(
     }
 
     case "close": {
+      // Close the ticket in the current channel (owner or staff).
       const actor = await fetchActor(guild, interaction.user.id);
       const reason = interaction.options.getString("reason") ?? "";
 
       // Check access before deferring so non-members of the ticket get a clear error.
       await context.service.getClosableTicket(guild, interaction.channelId, actor);
 
+      // Transcript capture and deletion scheduling can take a few seconds.
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       const result = await context.service.closeTicket(guild, interaction.channelId, actor, reason);
       await interaction.editReply({ embeds: [buildCloseResultEmbed(result)] });
@@ -213,6 +250,7 @@ async function handleTicketCommand(
     }
 
     case "claim": {
+      // Staff claim/unclaim toggle, also synced onto the ticket intro message.
       const actor = await fetchActor(guild, interaction.user.id);
       const { ticket, unclaiming } = await context.service.claimTicket(
         guild,
@@ -231,6 +269,7 @@ async function handleTicketCommand(
     }
 
     case "add": {
+      // Grant another member explicit overwrite access to the ticket channel.
       const actor = await fetchActor(guild, interaction.user.id);
       const targetUser = interaction.options.getUser("user", true);
       const target = await guild.members.fetch(targetUser.id).catch(() => null);
@@ -241,12 +280,14 @@ async function handleTicketCommand(
       const ticket = await context.service.addParticipant(guild, interaction.channelId, actor, target);
       await interaction.reply({
         content: `${target} was added to ticket #${formatTicketNumber(ticket.number)} by ${actor}.`,
+        // Only the added member is pinged; prevents accidental @everyone mentions.
         allowedMentions: { users: [target.id] },
       });
       return;
     }
 
     case "remove": {
+      // Revoke a previously added member's access to the ticket channel.
       const actor = await fetchActor(guild, interaction.user.id);
       const targetUser = interaction.options.getUser("user", true);
       const ticket = await context.service.removeParticipant(
@@ -264,6 +305,7 @@ async function handleTicketCommand(
     }
 
     case "rename": {
+      // Rename the channel using a sanitized slug generated by the service.
       const actor = await fetchActor(guild, interaction.user.id);
       const rawName = interaction.options.getString("name", true);
       const result = await context.service.renameTicket(guild, interaction.channelId, actor, rawName);
@@ -280,6 +322,7 @@ async function handleTicketCommand(
     }
 
     case "stats": {
+      // Staff-only aggregate ticket counts for the server.
       const actor = await fetchActor(guild, interaction.user.id);
       const config = await context.store.getGuildConfig(guild.id);
       if (!isStaff(actor, config)) {
@@ -298,12 +341,14 @@ async function handleTicketCommand(
   }
 }
 
+/** Handles persistent button clicks on the panel and inside ticket channels. */
 async function handleButtonInteraction(
   interaction: ButtonInteraction,
   context: BotContext,
 ): Promise<void> {
   switch (interaction.customId) {
     case CustomIds.OpenButton: {
+      // Panel button only opens the form; the modal submit creates the ticket.
       if (!interaction.inCachedGuild()) {
         throw new UserError("Tickets can only be opened inside a server.");
       }
@@ -312,6 +357,7 @@ async function handleButtonInteraction(
     }
 
     case CustomIds.ClaimButton: {
+      // Toggle claim state and update the message the button lives on.
       if (!interaction.inCachedGuild()) {
         throw new UserError("Tickets can only be managed inside a server.");
       }
@@ -336,6 +382,7 @@ async function handleButtonInteraction(
     }
 
     case CustomIds.CloseButton: {
+      // Validate access before opening the close-reason modal.
       if (!interaction.inCachedGuild()) {
         throw new UserError("Tickets can only be managed inside a server.");
       }
@@ -351,10 +398,12 @@ async function handleButtonInteraction(
     }
 
     default:
+      // Ignore buttons belonging to other bots/features.
       return;
   }
 }
 
+/** Handles submission of the open-ticket and close-ticket modals. */
 async function handleModalSubmit(
   interaction: ModalSubmitInteraction,
   context: BotContext,
@@ -366,6 +415,7 @@ async function handleModalSubmit(
   const { guild } = interaction;
 
   if (interaction.customId === CustomIds.OpenModal) {
+    // Create a ticket owned by the member who submitted the open modal.
     const subject = getOptionalTextInput(interaction, InputIds.Subject);
     const details = getOptionalTextInput(interaction, InputIds.Details);
     const actor = await fetchActor(guild, interaction.user.id);
@@ -377,6 +427,7 @@ async function handleModalSubmit(
   }
 
   if (interaction.customId === CustomIds.CloseModal) {
+    // Close the ticket for the channel the modal was opened from.
     const reason = getOptionalTextInput(interaction, InputIds.CloseReason);
     const actor = await fetchActor(guild, interaction.user.id);
     const channelId = interaction.channelId;
@@ -399,10 +450,12 @@ async function handleModalSubmit(
  * errors are logged in full but never exposed to Discord users.
  */
 export async function respondWithError(interaction: BaseInteraction, error: unknown): Promise<void> {
+  // Only expected UserErrors are safe to show verbatim; log everything else.
   if (!(error instanceof UserError)) {
     console.error("[ticket] Unexpected interaction error:", error);
   }
 
+  // Some interactions (for example autocomplete) cannot receive a response.
   if (!interaction.isRepliable()) return;
 
   const message =
@@ -415,6 +468,9 @@ export async function respondWithError(interaction: BaseInteraction, error: unkn
   } as const;
 
   try {
+    // Choose the correct acknowledgement method based on current reply state:
+    // deferred buttons already consumed the original message, so follow up;
+    // deferred slash commands/modals can edit their placeholder reply.
     if (interaction.deferred) {
       if (interaction.isButton() || interaction.isAnySelectMenu()) {
         await interaction.followUp(payload);
@@ -427,6 +483,7 @@ export async function respondWithError(interaction: BaseInteraction, error: unkn
       await interaction.reply(payload);
     }
   } catch (responseError) {
+    // Never let a failed error reply crash the process/interaction loop.
     console.error("[ticket] Failed to send an error response to Discord:", responseError);
   }
 }

@@ -1,3 +1,10 @@
+/**
+ * Slash-command definition for `/ticket`.
+ *
+ * This builder is the single source of truth for command registration
+ * (deployer) and Discord's option/autocomplete expectations. Each subcommand
+ * maps to a handler branch in `interactions.ts`.
+ */
 import {
   ApplicationIntegrationType,
   ChannelType,
@@ -9,8 +16,10 @@ import { Limits } from "./constants.js";
 export const ticketCommand = new SlashCommandBuilder()
   .setName("ticket")
   .setDescription("Open, manage, and configure support tickets")
+  // Guild-only context and guild-install integration: ticket channels require a server.
   .setContexts(InteractionContextType.Guild)
   .setIntegrationTypes(ApplicationIntegrationType.GuildInstall)
+  // Staff-only flow to create a ticket owned by another member.
   .addSubcommand((subcommand) =>
     subcommand
       .setName("open")
@@ -37,6 +46,7 @@ export const ticketCommand = new SlashCommandBuilder()
           .setRequired(false),
       ),
   )
+  // Posts the persistent panel embed with the "Open Ticket" button.
   .addSubcommand((subcommand) =>
     subcommand
       .setName("panel")
@@ -63,6 +73,7 @@ export const ticketCommand = new SlashCommandBuilder()
           .setRequired(false),
       ),
   )
+  // Per-server configuration; omitted options preserve existing values.
   .addSubcommand((subcommand) =>
     subcommand
       .setName("config")
@@ -105,6 +116,7 @@ export const ticketCommand = new SlashCommandBuilder()
           .setRequired(false),
       ),
   )
+  // Close the ticket in the current channel (owner or staff).
   .addSubcommand((subcommand) =>
     subcommand
       .setName("close")
@@ -117,9 +129,11 @@ export const ticketCommand = new SlashCommandBuilder()
           .setRequired(false),
       ),
   )
+  // Staff claim/unclaim toggle for the ticket in the current channel.
   .addSubcommand((subcommand) =>
     subcommand.setName("claim").setDescription("Claim or unclaim the current ticket"),
   )
+  // Grant an additional member explicit access to the ticket channel.
   .addSubcommand((subcommand) =>
     subcommand
       .setName("add")
@@ -128,6 +142,7 @@ export const ticketCommand = new SlashCommandBuilder()
         option.setName("user").setDescription("Member to add").setRequired(true),
       ),
   )
+  // Revoke an explicitly added member's channel access.
   .addSubcommand((subcommand) =>
     subcommand
       .setName("remove")
@@ -136,6 +151,7 @@ export const ticketCommand = new SlashCommandBuilder()
         option.setName("user").setDescription("Member to remove").setRequired(true),
       ),
   )
+  // Rename the ticket channel using a sanitized slug.
   .addSubcommand((subcommand) =>
     subcommand
       .setName("rename")
@@ -149,6 +165,7 @@ export const ticketCommand = new SlashCommandBuilder()
           .setRequired(true),
       ),
   )
+  // Show aggregate ticket counts for staff/administration.
   .addSubcommand((subcommand) =>
     subcommand.setName("stats").setDescription("Show ticket statistics for this server"),
   );

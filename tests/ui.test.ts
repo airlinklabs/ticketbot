@@ -1,3 +1,7 @@
+/**
+ * Unit tests for Discord UI builders and the `/ticket` command definition.
+ * Builders return pure Discord.js structures, inspected via `.toJSON()`.
+ */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ticketCommand } from "../src/commands.js";
@@ -16,6 +20,7 @@ import {
   buildTicketOpenedEmbed,
 } from "../src/ui.js";
 
+// Baseline open, unclaimed ticket used as a fixture for embed/button tests.
 const openTicket: Ticket = {
   id: "guild-1-7",
   guildId: "guild-1",
@@ -33,6 +38,7 @@ const openTicket: Ticket = {
   closeReason: null,
 };
 
+// Baseline guild configuration used by config embed tests.
 const config: GuildConfig = {
   staffRoleId: "role-staff",
   categoryId: null,
@@ -40,6 +46,7 @@ const config: GuildConfig = {
   maxOpenPerUser: 2,
 };
 
+// Command schema is the contract between deployer and interaction handlers.
 test("/ticket command exposes all expected subcommands", () => {
   const json = ticketCommand.toJSON();
   assert.equal(json.name, "ticket");
@@ -62,6 +69,7 @@ test("/ticket command exposes all expected subcommands", () => {
   );
 });
 
+// Minimal JSON shapes used to inspect component builders without Discord runtime.
 interface TestButton {
   custom_id?: string;
   label?: string;
@@ -73,10 +81,12 @@ interface TestInput {
   required?: boolean;
 }
 
+/** Extracts button JSON from an ActionRowBuilder for assertions. */
 function inspectRow(row: { toJSON(): unknown } | undefined): TestButton[] {
   return (row?.toJSON() as { components?: TestButton[] } | undefined)?.components ?? [];
 }
 
+// Stable custom IDs are required so existing panels keep working after restarts.
 test("panel components and open modal use stable custom IDs", () => {
   const panelButtons = inspectRow(buildPanelRow());
   assert.equal(panelButtons[0]?.custom_id, CustomIds.OpenButton);
@@ -95,6 +105,7 @@ test("panel components and open modal use stable custom IDs", () => {
   assert.equal(detailsInput?.required, false);
 });
 
+// Panel embed falls back to defaults and trims custom text options.
 test("panel embed uses defaults and accepts custom text", () => {
   const defaultEmbed = buildPanelEmbed().toJSON();
   assert.equal(defaultEmbed.title, "Support Tickets");
@@ -105,6 +116,7 @@ test("panel embed uses defaults and accepts custom text", () => {
   assert.equal(custom.description, "Custom description");
 });
 
+// Claim button toggles label; both buttons disable once the ticket is closed.
 test("ticket buttons reflect claimed and closed states", () => {
   const unclaimed = inspectRow(buildTicketButtons(openTicket)[0]);
   assert.equal(unclaimed[0]?.custom_id, CustomIds.ClaimButton);
@@ -120,6 +132,7 @@ test("ticket buttons reflect claimed and closed states", () => {
   assert.equal(closed[1]?.disabled, true);
 });
 
+// Verify state-dependent fields across ticket, on-behalf, webhook, config, and stats embeds.
 test("ticket, config, and stats embeds render current state", () => {
   const ticketEmbed = buildTicketEmbed(openTicket).toJSON();
   assert.equal(ticketEmbed.title, "Ticket #0007 — Billing question");
@@ -136,6 +149,7 @@ test("ticket, config, and stats embeds render current state", () => {
   assert.equal(claimedEmbed.fields?.find((field) => field.name === "Claimed by")?.value, "<@staff-1>");
   assert.equal(claimedEmbed.color, 0xfee75c);
 
+  // Webhook-created tickets are shown as automated and never mention the owner.
   const webhookEmbed = buildTicketEmbed({ ...openTicket, source: "webhook" }).toJSON();
   assert.equal(
     webhookEmbed.fields?.find((field) => field.name === "Opened by")?.value,
@@ -176,6 +190,7 @@ test("ticket, config, and stats embeds render current state", () => {
   assert.equal(statsEmbed.fields?.find((field) => field.name === "Total tickets")?.value, "7");
 });
 
+// The close result embed must accurately report transcript/log/channel outcomes.
 test("close result embed explains transcript, log, and channel outcomes", () => {
   const result = buildCloseResultEmbed({
     ticket: { ...openTicket, status: "closed", closedBy: "staff-1", closedAt: "2026-12-29T15:05:00.000Z" },
@@ -219,6 +234,7 @@ test("close result embed explains transcript, log, and channel outcomes", () => 
   );
 });
 
+// The log-channel embed includes closer, claimer, reason, and transcript filename.
 test("close log embed includes ticket context and transcript name", () => {
   const closedTicket: Ticket = {
     ...openTicket,

@@ -1,3 +1,11 @@
+/**
+ * Legacy data importer (`npm run import-json`).
+ *
+ * Reads the old JSON store format (`data/tickets.json`) and upserts guild
+ * configs, tickets, and ticket-number counters into the SQLite database.
+ * Existing rows with matching primary keys are updated, making the import
+ * idempotent so it can be re-run safely while validating a migration.
+ */
 import "dotenv/config";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -6,15 +14,22 @@ import { guildCounters } from "./schema.js";
 import { TicketStore } from "./store.js";
 import type { GuildConfig, Ticket } from "./types.js";
 
+/** Narrows an unknown JSON value to a plain object (not null or an array). */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 async function main(): Promise<void> {
+  // Same default database path as the bot/config loader.
   const databasePath = path.resolve(process.env["DATABASE_PATH"]?.trim() || "./data/tickets.sqlite");
+
+  // Allow overriding the source file via the first CLI argument.
   const sourcePath = path.resolve(
     process.argv[2] ?? path.join(process.env["DATA_DIR"]?.trim() || "./data", "tickets.json"),
   );
+
+  // Parse and validate the legacy file structure before touching the database,
+  // so malformed input fails without partially importing records.
   const raw = await readFile(sourcePath, "utf8");
   const parsed: unknown = JSON.parse(raw);
   if (!isRecord(parsed)) {
@@ -33,9 +48,11 @@ async function main(): Promise<void> {
 
   const database = createDatabase(databasePath);
   try {
+    // Ensure the target schema exists before importing.
     await runMigrations(database.db);
     const store = new TicketStore(database.db);
 
+    // Import each guild's ticket configuration using the store's upsert path.
     let guildCount = 0;
     for (const [guildId, config] of Object.entries(parsed["guilds"])) {
       if (!isRecord(config)) {
@@ -45,6 +62,8 @@ async function main(): Promise<void> {
       guildCount += 1;
     }
 
+    // Upsert ticket records; legacy fields missing in the JSON (source,
+    // externalId, openedById) are normalized by TicketStore.
     let ticketCount = 0;
     for (const ticket of parsed["tickets"]) {
       if (!isRecord(ticket) || typeof ticket["id"] !== "string") {
@@ -54,6 +73,8 @@ async function main(): Promise<void> {
       ticketCount += 1;
     }
 
+    // Restore numbering counters so newly opened tickets continue after the
+    // highest number that existed in the JSON store.
     let counterCount = 0;
     for (const [guildId, value] of Object.entries(parsed["counters"])) {
       if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
@@ -74,6 +95,7 @@ async function main(): Promise<void> {
       `[db-import] Imported ${guildCount} guild config(s), ${ticketCount} ticket(s), and ${counterCount} counter(s) from ${sourcePath}.`,
     );
   } finally {
+    // Always close the SQLite handle, including on validation/database errors.
     await database.close();
   }
 }

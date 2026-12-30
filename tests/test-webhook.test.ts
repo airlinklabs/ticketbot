@@ -1,3 +1,8 @@
+/**
+ * Tests for the `webhook-test` CLI helpers: payload construction, endpoint
+ * resolution, argument parsing, and the actual HTTP send (against a local
+ * throwaway server).
+ */
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
@@ -9,6 +14,7 @@ import {
 } from "../src/test-webhook.js";
 import { parseTicketWebhookEvent } from "../src/webhook.js";
 
+// The generated test payload must round-trip through the receiver's parser.
 test("test scan finding payload matches radar format and parses as a ticket event", () => {
   const payload = buildTestScanFinding({
     server: "Test-evoker",
@@ -38,6 +44,7 @@ test("test scan finding payload matches radar format and parses as a ticket even
   assert.match(event.details, /\[View in radar\]\(https:\/\/panel\.example\/admin\/radar\)/);
 });
 
+// Wildcard bind hosts map to loopback addresses clients can actually connect to.
 test("test webhook endpoint uses localhost for wildcard bind addresses", () => {
   assert.equal(
     resolveTestWebhookEndpoint({ WEBHOOK_HOST: "0.0.0.0", WEBHOOK_PORT: "3001" }),
@@ -58,7 +65,9 @@ test("test webhook endpoint uses localhost for wildcard bind addresses", () => {
   assert.equal(resolveTestWebhookEndpoint({}), "http://127.0.0.1:3001/webhooks/tickets");
 });
 
+// All supported CLI flags map into the request object; bad values throw.
 test("test webhook argument parser supports notification options and dry runs", () => {
+  // Point the CLI parser at the ephemeral test server port.
   const request = parseTestWebhookArgs([
       "--title",
       "Custom title",
@@ -104,7 +113,9 @@ test("test webhook argument parser supports notification options and dry runs", 
   assert.throws(() => parseTestWebhookArgs(["--unknown"]), /Unknown option/);
 });
 
-test("test webhook sender posts an authenticated JSON notification", async (t) => {
+// The sender must POST JSON with no Authorization header and parse the response.
+test("test webhook sender posts JSON without an Authorization header", async (t) => {
+  // Capture what the test server actually received.
   let capturedAuthorization: string | undefined;
   let capturedContentType: string | undefined;
   let capturedBody = "";
@@ -143,6 +154,7 @@ test("test webhook sender posts an authenticated JSON notification", async (t) =
 
   const address = server.address();
   assert.ok(address && typeof address === "object");
+  // Point the CLI parser at the ephemeral test server port.
   const request = parseTestWebhookArgs(
     ["--server", "Demo", "--external-id", "test-send"],
     {
@@ -154,6 +166,7 @@ test("test webhook sender posts an authenticated JSON notification", async (t) =
   const result = await sendTestWebhookNotification(request);
   assert.equal(result.ok, true);
   assert.equal(result.status, 201);
+  // The receiver is unauthenticated, so no Authorization header should be sent.
   assert.equal(capturedAuthorization, undefined);
   assert.equal(capturedContentType, "application/json");
   assert.deepEqual(JSON.parse(capturedBody), request.payload);

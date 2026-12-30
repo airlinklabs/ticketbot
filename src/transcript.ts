@@ -1,6 +1,16 @@
+/**
+ * Ticket transcript capture and HTML rendering.
+ *
+ * Closing a ticket converts Discord messages into plain `TranscriptEntry`
+ * objects, wraps them with ticket metadata, and renders a standalone dark-theme
+ * HTML document. The document is posted to the log channel and optionally
+ * saved to disk as a backup. Everything user-supplied is HTML-escaped, and
+ * only http(s) URLs become clickable links.
+ */
 import type { Message, TextChannel } from "discord.js";
 import { formatTicketNumber, toChannelSlug } from "./utils.js";
 
+/** File attachment metadata captured for a transcript message. */
 export interface TranscriptAttachment {
   name: string;
   url: string;
@@ -8,12 +18,14 @@ export interface TranscriptAttachment {
   size: number;
 }
 
+/** A single embed field inside a Discord embed. */
 export interface TranscriptEmbedField {
   name: string;
   value: string;
   inline: boolean;
 }
 
+/** Embed contents captured for a transcript message. */
 export interface TranscriptEmbed {
   title: string | null;
   description: string | null;
@@ -21,6 +33,7 @@ export interface TranscriptEmbed {
   fields: TranscriptEmbedField[];
 }
 
+/** Serializable snapshot of one Discord message for transcript rendering. */
 export interface TranscriptEntry {
   id: string;
   authorId: string;
@@ -37,6 +50,7 @@ export interface TranscriptEntry {
   system: boolean;
 }
 
+/** Ticket/server metadata shown in the transcript header. */
 export interface TranscriptMeta {
   guildName: string;
   guildId: string;
@@ -53,14 +67,21 @@ export interface TranscriptMeta {
   closedByName: string;
   closeReason: string | null;
   generatedAt: string;
+  /** True when the ticket had at least `Limits.TranscriptMessages` messages. */
   limitedHistory: boolean;
 }
 
+/** Complete input to `renderTranscriptHtml`. */
 export interface TranscriptData {
   meta: TranscriptMeta;
   entries: TranscriptEntry[];
 }
 
+/**
+ * Converts a Discord message into the minimal serializable entry needed for
+ * the transcript. Prefers guild display name, then global display name, then
+ * username, so the transcript reads naturally.
+ */
 export function messageToTranscriptEntry(message: Message): TranscriptEntry {
   const author = message.author;
   const member = message.member;
@@ -71,9 +92,11 @@ export function messageToTranscriptEntry(message: Message): TranscriptEntry {
     authorName: member?.displayName ?? author.globalName ?? author.username,
     authorUsername: author.username,
     authorBot: author.bot,
+    // Requesting a 128px PNG keeps avatars small and consistent in the HTML.
     avatarUrl: author.displayAvatarURL({ extension: "png", size: 128 }),
     timestamp: message.createdAt.toISOString(),
     editedTimestamp: message.editedAt?.toISOString() ?? null,
+    // `cleanContent` resolves mentions to readable names instead of raw IDs.
     content: message.cleanContent,
     attachments: [...message.attachments.values()].map((attachment) => ({
       name: attachment.name,
@@ -108,6 +131,7 @@ export async function fetchTranscriptMessages(
   let before: string | undefined;
 
   while (messages.length < limit) {
+    // Discord allows at most 100 messages per fetch.
     const options: { limit: number; before?: string } = {
       limit: Math.min(100, limit - messages.length),
     };
@@ -119,14 +143,21 @@ export async function fetchTranscriptMessages(
     const page = [...batch.values()];
     messages.push(...page);
 
+    // A short page means we reached the start of the channel history.
     const oldest = page[page.length - 1];
     if (oldest === undefined || batch.size < 100) break;
     before = oldest.id;
   }
 
+  // Discord order is newest-first; sort ascending by creation time for reading.
   return messages.sort((a, b) => a.createdTimestamp - b.createdTimestamp);
 }
 
+/**
+ * Builds a collision-resistant transcript filename such as
+ * `transcript-0007-ticket-0007-jane-20261230T153000Z.html`, using an ASCII
+ * channel slug and a UTC timestamp with colons removed for filesystem safety.
+ */
 export function buildTranscriptFileName(
   ticketNumber: number,
   channelName: string,
@@ -137,6 +168,7 @@ export function buildTranscriptFileName(
   return `transcript-${formatTicketNumber(ticketNumber)}-${slug}-${stamp}.html`;
 }
 
+/** Escapes text for safe interpolation into HTML text or attribute values. */
 export function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
@@ -146,6 +178,10 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
+/**
+ * Validates that a URL is http(s) before emitting it as a link/image source.
+ * Prevents `javascript:` and other unsafe schemes in user-controlled fields.
+ */
 function safeHttpUrl(value: string | null): string | null {
   if (!value) return null;
   try {
@@ -156,10 +192,12 @@ function safeHttpUrl(value: string | null): string | null {
   }
 }
 
+/** Escapes text and converts line breaks to `<br>` for HTML display. */
 function formatText(value: string): string {
   return escapeHtml(value).replace(/\r\n|\r|\n/g, "<br>");
 }
 
+/** Formats an ISO timestamp as `YYYY-MM-DD HH:MM:SS UTC`, gracefully falling back. */
 function formatTimestamp(iso: string | null): string {
   if (!iso) return "";
   const date = new Date(iso);
@@ -167,13 +205,16 @@ function formatTimestamp(iso: string | null): string {
   return `${date.toISOString().slice(0, 19).replace("T", " ")} UTC`;
 }
 
+/** Formats a byte count using binary units (B, KB, MB). */
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** Renders one Discord embed as HTML, omitting empty embeds entirely. */
 function renderEmbed(embed: TranscriptEmbed): string {
+  // Inline field styling is intentionally simple: name above value.
   const fields = embed.fields
     .map(
       (field) => `
@@ -184,6 +225,7 @@ function renderEmbed(embed: TranscriptEmbed): string {
     )
     .join("");
 
+  // Embed titles only become links when the URL is a safe http(s) URL.
   const safeUrl = safeHttpUrl(embed.url);
   const title = embed.title
     ? safeUrl
@@ -202,12 +244,15 @@ function renderEmbed(embed: TranscriptEmbed): string {
   return `<div class="embed">${title}${description}${fieldsBlock}</div>`;
 }
 
+/** Renders one transcript message: avatar, author header, body, embeds, extras. */
 function renderEntry(entry: TranscriptEntry): string {
+  // Avatar images are optional; fall back to a CSS placeholder circle.
   const avatarUrl = safeHttpUrl(entry.avatarUrl);
   const avatar = avatarUrl
     ? `<img class="avatar" src="${escapeHtml(avatarUrl)}" alt="" width="40" height="40" loading="lazy">`
     : `<div class="avatar avatar-placeholder" aria-hidden="true"></div>`;
 
+  // Small BOT / SYSTEM badges mirror Discord's message labelling.
   const badges = [
     entry.authorBot ? `<span class="badge badge-bot">BOT</span>` : "",
     entry.system ? `<span class="badge badge-system">SYSTEM</span>` : "",
@@ -223,6 +268,7 @@ function renderEntry(entry: TranscriptEntry): string {
 
   const embeds = entry.embeds.map(renderEmbed).join("");
 
+  // Attachments link to the Discord CDN when the URL is safe.
   const attachments = entry.attachments
     .map((attachment) => {
       const url = safeHttpUrl(attachment.url);
@@ -256,6 +302,10 @@ function renderEntry(entry: TranscriptEntry): string {
       </article>`;
 }
 
+/**
+ * Embedded CSS for the self-contained transcript. Uses a dark Discord-like
+ * palette, responsive grid for metadata, and a mobile breakpoint.
+ */
 const STYLES = `
 :root {
   color-scheme: dark;
@@ -364,10 +414,16 @@ h1 { margin: 0; font-size: 26px; line-height: 1.2; }
 }
 `;
 
+/**
+ * Renders a complete, self-contained transcript HTML document.
+ * All metadata and message fields are escaped; the CSS is inlined so the HTML
+ * works as a Discord attachment or standalone saved file.
+ */
 export function renderTranscriptHtml(data: TranscriptData): string {
   const { meta, entries } = data;
   const title = `Ticket #${formatTicketNumber(meta.ticketNumber)} — ${meta.subject}`;
   const closedBy = `${meta.closedByName} (${meta.closedById})`;
+  // Close reason block is optional (closing without a reason omits it).
   const closeReason = meta.closeReason
     ? `<div class="close-reason"><strong>Reason for closing</strong>${formatText(meta.closeReason)}</div>`
     : "";

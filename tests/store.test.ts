@@ -1,3 +1,8 @@
+/**
+ * Integration tests for `TicketStore` against real SQLite databases.
+ * Most tests use an in-memory database with Drizzle migrations applied; one
+ * test uses a temporary file database to verify data survives reconnects.
+ */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -7,6 +12,7 @@ import { createDatabase, runMigrations, type DatabaseConnection } from "../src/d
 import { TicketStore } from "../src/store.js";
 import type { GuildConfig, Ticket } from "../src/types.js";
 
+// Sample guild configuration reused across store tests.
 const config: GuildConfig = {
   staffRoleId: "role-1",
   categoryId: "category-1",
@@ -14,6 +20,7 @@ const config: GuildConfig = {
   maxOpenPerUser: 2,
 };
 
+/** Builds a complete open ticket with sensible defaults plus test overrides. */
 function makeTicket(overrides: Partial<Ticket> & Pick<Ticket, "id" | "channelId" | "number">): Ticket {
   return {
     guildId: "guild-1",
@@ -34,6 +41,10 @@ function makeTicket(overrides: Partial<Ticket> & Pick<Ticket, "id" | "channelId"
   };
 }
 
+/**
+ * Creates a migrated in-memory SQLite database + TicketStore and registers
+ * cleanup with the node:test context.
+ */
 async function withStore(t: { after: (fn: () => Promise<void>) => void }): Promise<{
   store: TicketStore;
   database: DatabaseConnection;
@@ -47,6 +58,7 @@ async function withStore(t: { after: (fn: () => Promise<void>) => void }): Promi
   return { store, database };
 }
 
+// Basic persistence: counters increment, config upserts, and tickets reload.
 test("store starts empty and persists configuration, tickets, and counters", async (t) => {
   const { store, database } = await withStore(t);
 
@@ -64,6 +76,7 @@ test("store starts empty and persists configuration, tickets, and counters", asy
   assert.equal(await reloaded.allocateTicketNumber("guild-1"), 3);
 });
 
+// File-backed database: data and counters must persist across connections.
 test("store data survives closing and reopening the SQLite file", async (t) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "free-hostbot-store-"));
   const databasePath = path.join(directory, "tickets.sqlite");
@@ -92,6 +105,7 @@ test("store data survives closing and reopening the SQLite file", async (t) => {
   }
 });
 
+// `saveTicket`/`setGuildConfig` are upserts keyed by id/guildId.
 test("store updates existing tickets and guild configurations", async (t) => {
   const { store } = await withStore(t);
 
@@ -117,9 +131,11 @@ test("store updates existing tickets and guild configurations", async (t) => {
   assert.equal(await store.getActiveTicketByChannel("channel-1"), undefined);
 });
 
+// Active-ticket query helpers and aggregate stats must respect guild/status scoping.
 test("store tracks active tickets and ticket statistics", async (t) => {
   const { store } = await withStore(t);
 
+  // guild-1: two open tickets (one claimed) and one closed ticket.
   await store.addTicket(
     makeTicket({ id: "t1", channelId: "channel-1", number: 1, claimedBy: "staff-1" }),
   );
@@ -136,6 +152,7 @@ test("store tracks active tickets and ticket statistics", async (t) => {
       closedAt: "2026-01-02T00:00:00.000Z",
     }),
   );
+  // guild-2: separate open ticket owned by the same user ID as guild-1.
   await store.addTicket(
     makeTicket({
       id: "t4",
@@ -172,6 +189,7 @@ test("store tracks active tickets and ticket statistics", async (t) => {
   });
 });
 
+// Deletes are idempotent (removing a missing ticket does not throw).
 test("store supports removing tickets and configurations", async (t) => {
   const { store, database } = await withStore(t);
 
@@ -188,6 +206,7 @@ test("store supports removing tickets and configurations", async (t) => {
   assert.deepEqual(await reloaded.getTicketsForGuild("guild-1"), []);
 });
 
+// Concurrent allocations must produce a complete, duplicate-free sequence.
 test("store allocates sequential ticket numbers", async (t) => {
   const { store } = await withStore(t);
 
@@ -200,6 +219,7 @@ test("store allocates sequential ticket numbers", async (t) => {
   );
 });
 
+// Webhook idempotency lookups are scoped per guild.
 test("store looks up tickets by webhook external id", async (t) => {
   const { store } = await withStore(t);
 

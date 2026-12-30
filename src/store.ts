@@ -1,11 +1,24 @@
+/**
+ * SQLite persistence layer for tickets, guild configs, and ticket counters.
+ *
+ * All SQL is expressed through Drizzle ORM query builders and schema tables
+ * from `schema.ts`. Methods are declared async to match the rest of the
+ * service layer even though better-sqlite3 executes synchronously.
+ *
+ * Small mapper functions convert between database rows (which use nullable
+ * columns) and the app's domain types (which use optional fields).
+ */
 import { and, eq, sql } from "drizzle-orm";
 import type { AppDatabase } from "./db.js";
 import { guildConfigs, guildCounters, tickets } from "./schema.js";
 import type { GuildConfig, Ticket, TicketStats } from "./types.js";
 
+/** Inferred SELECT row shape for the `tickets` table. */
 type TicketRow = typeof tickets.$inferSelect;
+/** Inferred INSERT/upsert shape for the `tickets` table. */
 type TicketInsert = typeof tickets.$inferInsert;
 
+/** Converts a database row into the app's `Ticket` domain object. */
 function toTicket(row: TicketRow): Ticket {
   return {
     id: row.id,
@@ -28,6 +41,11 @@ function toTicket(row: TicketRow): Ticket {
   };
 }
 
+/**
+ * Converts a `Ticket` domain object into a row for insert/upsert.
+ * Optional fields get explicit defaults so NOT NULL columns are always filled
+ * (legacy tickets without a source become "discord").
+ */
 function toTicketRow(ticket: Ticket): TicketInsert {
   return {
     id: ticket.id,
@@ -50,6 +68,7 @@ function toTicketRow(ticket: Ticket): TicketInsert {
   };
 }
 
+/** Converts a `guild_configs` row into a `GuildConfig` (guildId stays as the key). */
 function toGuildConfig(row: typeof guildConfigs.$inferSelect): GuildConfig {
   return {
     staffRoleId: row.staffRoleId,
@@ -61,10 +80,15 @@ function toGuildConfig(row: typeof guildConfigs.$inferSelect): GuildConfig {
 
 /**
  * SQLite-backed ticket storage using Drizzle ORM.
+ *
+ * All methods are safe to call from both interaction handlers and webhook
+ * requests. Uniqueness constraints in the schema back up lookups such as
+ * channel IDs, ticket numbers, and webhook external IDs.
  */
 export class TicketStore {
   constructor(private readonly db: AppDatabase) {}
 
+  /** Returns the saved configuration for a guild, or undefined if not configured. */
   async getGuildConfig(guildId: string): Promise<GuildConfig | undefined> {
     const row = this.db
       .select()
@@ -74,6 +98,7 @@ export class TicketStore {
     return row ? toGuildConfig(row) : undefined;
   }
 
+  /** Inserts or replaces a guild's configuration (upsert on `guildId`). */
   async setGuildConfig(guildId: string, config: GuildConfig): Promise<void> {
     this.db
       .insert(guildConfigs)
@@ -96,10 +121,12 @@ export class TicketStore {
       .run();
   }
 
+  /** Removes a guild's stored configuration. No-op if it does not exist. */
   async deleteGuildConfig(guildId: string): Promise<void> {
     this.db.delete(guildConfigs).where(eq(guildConfigs.guildId, guildId)).run();
   }
 
+  /** Looks up a ticket (open or closed) by its Discord channel ID. */
   async getTicketByChannel(channelId: string): Promise<Ticket | undefined> {
     const row = this.db
       .select()
@@ -109,6 +136,7 @@ export class TicketStore {
     return row ? toTicket(row) : undefined;
   }
 
+  /** Looks up only an open ticket for a channel; closed tickets are ignored. */
   async getActiveTicketByChannel(channelId: string): Promise<Ticket | undefined> {
     const row = this.db
       .select()
@@ -118,6 +146,7 @@ export class TicketStore {
     return row ? toTicket(row) : undefined;
   }
 
+  /** Returns all open tickets owned by a member in a guild (for per-user limits). */
   async getActiveTicketsForUser(guildId: string, userId: string): Promise<Ticket[]> {
     const rows = this.db
       .select()
@@ -143,6 +172,7 @@ export class TicketStore {
     return row ? toTicket(row) : undefined;
   }
 
+  /** Lists all open tickets in a guild (used by startup reconciliation and stats). */
   async getActiveTicketsForGuild(guildId: string): Promise<Ticket[]> {
     const rows = this.db
       .select()
@@ -152,16 +182,18 @@ export class TicketStore {
     return rows.map(toTicket);
   }
 
+  /** Lists every ticket ever stored for a guild, regardless of status. */
   async getTicketsForGuild(guildId: string): Promise<Ticket[]> {
     const rows = this.db.select().from(tickets).where(eq(tickets.guildId, guildId)).all();
     return rows.map(toTicket);
   }
 
+  /** Inserts a brand-new ticket row. Throws on duplicate primary/unique keys. */
   async addTicket(ticket: Ticket): Promise<void> {
     this.db.insert(tickets).values(toTicketRow(ticket)).run();
   }
 
-  /** Inserts or updates a ticket record. */
+  /** Inserts or updates a ticket record, keyed by ticket id. */
   async saveTicket(ticket: Ticket): Promise<void> {
     const row = toTicketRow(ticket);
     this.db
@@ -191,11 +223,16 @@ export class TicketStore {
       .run();
   }
 
+  /** Deletes a ticket by its application id. */
   async removeTicket(ticketId: string): Promise<void> {
     this.db.delete(tickets).where(eq(tickets.id, ticketId)).run();
   }
 
-  /** Atomically reserves and returns the next sequential ticket number for a server. */
+  /**
+   * Atomically reserves and returns the next sequential ticket number for a
+   * server. The upsert increments the counter in a single SQL statement, so
+   * concurrent opens cannot hand out the same number.
+   */
   async allocateTicketNumber(guildId: string): Promise<number> {
     const row = this.db
       .insert(guildCounters)
@@ -212,6 +249,11 @@ export class TicketStore {
     return row.value;
   }
 
+  /**
+   * Aggregates ticket stats for one guild in a single query using SQLite's
+   * `FILTER (WHERE ...)` clauses. Unclaimed and closed counts are derived from
+   * the three raw counts so the database does not need extra scans.
+   */
   async getStats(guildId: string): Promise<TicketStats> {
     const row = this.db
       .select({
