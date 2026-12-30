@@ -255,6 +255,8 @@ Staff can open a ticket for another member with `/ticket open user:@member subje
 
 New ticket channels are named `ticket-0001-username` using a sanitized ASCII version of the member's username. `/ticket rename` and the **Rename Ticket** button on the ticket message also convert the supplied name into a lowercase Discord-friendly slug; omitting `name` opens a modal form.
 
+Older panels, modals, and ticket messages using the legacy `ticket:*` custom IDs continue to work. Ticket control messages are refreshed with the new IDs on startup, and legacy panel buttons migrate when clicked.
+
 ### Ticket limits
 
 `max_open` controls how many open tickets one member may have at once (default `1`, maximum `10`). If a member reaches the limit, the bot replies with links to their open tickets. If a ticket channel was deleted outside the bot, the bot detects this and lets the member open a new ticket.

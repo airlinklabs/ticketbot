@@ -18,7 +18,7 @@ import {
   type ModalSubmitInteraction,
 } from "discord.js";
 import { isSendableGuildChannel } from "./channels.js";
-import { CustomIds, InputIds } from "./constants.js";
+import { CustomIds, InputIds, normalizeCustomId } from "./constants.js";
 import { UserError } from "./errors.js";
 import { isAdministrator, isStaff } from "./permissions.js";
 import type { TicketService } from "./service.js";
@@ -92,12 +92,14 @@ export async function handleInteraction(
     return;
   }
 
-  // Open/close/rename modals; unknown modals are ignored.
+  // Open/close/rename modals; unknown modals are ignored. Legacy IDs are
+  // normalized before dispatching so old messages keep working.
   if (interaction.isModalSubmit()) {
+    const customId = normalizeCustomId(interaction.customId);
     if (
-      interaction.customId === CustomIds.OpenModal ||
-      interaction.customId === CustomIds.CloseModal ||
-      interaction.customId === CustomIds.RenameModal
+      customId === CustomIds.OpenModal ||
+      customId === CustomIds.CloseModal ||
+      customId === CustomIds.RenameModal
     ) {
       await handleModalSubmit(interaction, context);
     }
@@ -360,11 +362,23 @@ async function handleButtonInteraction(
   interaction: ButtonInteraction,
   context: BotContext,
 ): Promise<void> {
-  switch (interaction.customId) {
+  // Normalize legacy `ticket:*` IDs to current IDs before routing.
+  const customId = normalizeCustomId(interaction.customId);
+  const isLegacy = customId !== interaction.customId;
+
+  switch (customId) {
     case CustomIds.OpenButton: {
       // Panel button only opens the form; the modal submit creates the ticket.
       if (!interaction.inCachedGuild()) {
         throw new UserError("Tickets can only be opened inside a server.");
+      }
+      // Migrate old panel messages to the new button ID when they are clicked.
+      if (isLegacy) {
+        await interaction.message
+          .edit({ components: [buildPanelRow()] })
+          .catch((error: unknown) => {
+            console.warn("[ticket] Could not migrate a legacy panel message:", error);
+          });
       }
       await interaction.showModal(buildOpenModal());
       return;
@@ -407,6 +421,10 @@ async function handleButtonInteraction(
         interaction.channelId,
         actor,
       );
+      // Refresh legacy control messages so their buttons get the new IDs.
+      if (isLegacy) {
+        await context.service.refreshTicketMessage(interaction.guild, ticket);
+      }
       await interaction.showModal(buildCloseModal(ticket));
       return;
     }
@@ -423,6 +441,9 @@ async function handleButtonInteraction(
         interaction.channelId,
         actor,
       );
+      if (isLegacy) {
+        await context.service.refreshTicketMessage(interaction.guild, ticket);
+      }
       await interaction.showModal(buildRenameModal(ticket));
       return;
     }
@@ -443,8 +464,9 @@ async function handleModalSubmit(
   }
 
   const { guild } = interaction;
+  const customId = normalizeCustomId(interaction.customId);
 
-  if (interaction.customId === CustomIds.OpenModal) {
+  if (customId === CustomIds.OpenModal) {
     // Create a ticket owned by the member who submitted the open modal.
     const subject = getOptionalTextInput(interaction, InputIds.Subject);
     const details = getOptionalTextInput(interaction, InputIds.Details);
@@ -456,7 +478,7 @@ async function handleModalSubmit(
     return;
   }
 
-  if (interaction.customId === CustomIds.CloseModal) {
+  if (customId === CustomIds.CloseModal) {
     // Close the ticket for the channel the modal was opened from.
     const reason = getOptionalTextInput(interaction, InputIds.CloseReason);
     const actor = await fetchActor(guild, interaction.user.id);
@@ -475,7 +497,7 @@ async function handleModalSubmit(
     return;
   }
 
-  if (interaction.customId === CustomIds.RenameModal) {
+  if (customId === CustomIds.RenameModal) {
     // Rename the ticket using the name submitted in the modal.
     const rawName = getOptionalTextInput(interaction, InputIds.Rename);
     const actor = await fetchActor(guild, interaction.user.id);

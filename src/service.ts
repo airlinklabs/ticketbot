@@ -641,21 +641,29 @@ export class TicketService {
       ticket.closeReason = "Channel no longer exists";
     }
 
-    if (cleanup.length === 0) return;
+    if (cleanup.length > 0) {
+      try {
+        for (const { ticket } of cleanup) {
+          await this.store.saveTicket(ticket);
+        }
+        console.log(
+          `[ticket] Marked ${cleanup.length} ticket(s) closed in guild ${guild.id} because their channels no longer exist.`,
+        );
+      } catch (error) {
+        // Restore all mutated ticket objects if any save failed.
+        for (const { ticket, previous } of cleanup) {
+          Object.assign(ticket, previous);
+        }
+        throw error;
+      }
+    }
 
-    try {
-      for (const { ticket } of cleanup) {
-        await this.store.saveTicket(ticket);
-      }
-      console.log(
-        `[ticket] Marked ${cleanup.length} ticket(s) closed in guild ${guild.id} because their channels no longer exist.`,
-      );
-    } catch (error) {
-      // Restore all mutated ticket objects if any save failed.
-      for (const { ticket, previous } of cleanup) {
-        Object.assign(ticket, previous);
-      }
-      throw error;
+    // Refresh control messages for still-open tickets so panels/buttons that
+    // were posted with legacy custom IDs are migrated to the current IDs.
+    const cleanedIds = new Set(cleanup.map(({ ticket }) => ticket.id));
+    for (const ticket of activeTickets) {
+      if (ticket.status !== "open" || cleanedIds.has(ticket.id)) continue;
+      await this.refreshTicketMessage(guild, ticket);
     }
   }
 

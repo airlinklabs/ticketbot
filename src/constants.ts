@@ -19,6 +19,40 @@ export const CustomIds = {
   RenameButton: "ticket-button:rename",
 } as const;
 
+/**
+ * Custom IDs used by panels, ticket control messages, and modals posted before
+ * the `ticket-button:`/`ticket-modal:` naming convention existed. These stay
+ * registered so old Discord messages keep working until they are refreshed.
+ */
+export const LegacyCustomIds = {
+  OpenButton: "ticket:open",
+  OpenModal: "ticket:open-modal",
+  ClaimButton: "ticket:claim",
+  CloseButton: "ticket:close",
+  CloseModal: "ticket:close-modal",
+} as const;
+
+/**
+ * Maps legacy component custom IDs onto their current equivalents so all
+ * interaction handlers can share a single switch statement.
+ */
+export function normalizeCustomId(customId: string): string {
+  switch (customId) {
+    case LegacyCustomIds.OpenButton:
+      return CustomIds.OpenButton;
+    case LegacyCustomIds.OpenModal:
+      return CustomIds.OpenModal;
+    case LegacyCustomIds.ClaimButton:
+      return CustomIds.ClaimButton;
+    case LegacyCustomIds.CloseButton:
+      return CustomIds.CloseButton;
+    case LegacyCustomIds.CloseModal:
+      return CustomIds.CloseModal;
+    default:
+      return customId;
+  }
+}
+
 /** Text input IDs used inside the open and close modals. */
 export const InputIds = {
   Subject: "subject",
