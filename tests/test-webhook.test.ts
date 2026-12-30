@@ -37,6 +37,7 @@ test("test scan finding payload matches radar format and parses as a ticket even
 
   const event = parseTicketWebhookEvent(payload);
   assert.equal(event.subject, "Test finding on Test-evoker");
+  assert.equal(event.type, "security");
   assert.equal(event.externalId, "test-123");
   assert.match(event.details, /\*\*Severity:\*\* critical/);
   assert.match(event.details, /\*\*Server:\*\* Test-evoker/);

@@ -30,6 +30,31 @@ export type TicketStatus = "open" | "closed";
 /** Where a ticket originated: a member interaction or an external webhook. */
 export type TicketSource = "discord" | "webhook";
 
+/**
+ * Supported ticket categories. Each type renders with its own ticket embed so
+ * regular support requests and radar security alerts look distinct.
+ */
+export const TICKET_TYPES = ["regular", "security"] as const;
+export type TicketType = (typeof TICKET_TYPES)[number];
+
+/**
+ * Optional type-specific fields attached to a ticket (for example structured
+ * radar alert details). Stored as JSON in SQLite and rendered only by the
+ * embed for that ticket type.
+ */
+export interface TicketMetadata {
+  /** Alert severity such as `critical`, `high`, `medium`, or `low`. */
+  severity?: string | null;
+  /** Server/host the alert refers to. */
+  server?: string | null;
+  /** Number of findings included in the alert, as display text. */
+  findingCount?: string | null;
+  /** Safe http(s) link back to the radar/panel finding. */
+  url?: string | null;
+  /** Clean alert body used as the embed description. */
+  body?: string | null;
+}
+
 /** Complete ticket record persisted in SQLite. */
 export interface Ticket {
   /** Stable id in the form `<guildId>-<number>`. */
@@ -64,6 +89,10 @@ export interface Ticket {
   closeReason: string | null;
   /** Optional for backwards compatibility with data written before webhooks. */
   source?: TicketSource;
+  /** Ticket category; legacy rows without a type are treated as "regular". */
+  type?: TicketType;
+  /** Optional structured fields rendered by type-specific embeds. */
+  metadata?: TicketMetadata | null;
   /** Caller-provided idempotency key for webhook-created tickets. */
   externalId?: string | null;
 }
@@ -78,6 +107,10 @@ export interface OpenTicketOptions {
   externalId?: string | null;
   /** Staff member opening the ticket for another user. */
   openedById?: string | null;
+  /** Ticket category; defaults to "regular". */
+  type?: TicketType;
+  /** Structured metadata used by type-specific embeds (radar alerts, etc.). */
+  metadata?: TicketMetadata | null;
 }
 
 /** Aggregated counters displayed by `/ticket stats`. */

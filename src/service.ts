@@ -32,6 +32,7 @@ import {
   messageToTranscriptEntry,
   renderTranscriptHtml,
 } from "./transcript.js";
+import { isTicketType } from "./ticket-types.js";
 import type { CloseTicketResult, GuildConfig, OpenTicketOptions, Ticket } from "./types.js";
 import { buildTicketButtons } from "./buttons/index.js";
 import {
@@ -89,6 +90,8 @@ export class TicketService {
    * - `source`: "webhook" marks the ticket as opened automatically (no owner
    *   mention in the intro message/embeds).
    * - `openedById`: staff member opening on behalf of another member.
+   * - `type`: ticket category selecting the embed layout (`regular` or `security`).
+   * - `metadata`: structured fields used by type-specific embeds.
    *
    * Failure handling: if sending the intro message fails after the channel and
    * DB row exist, the row is removed and the channel deleted before rethrowing
@@ -125,6 +128,11 @@ export class TicketService {
     // Derive behavior flags from options; defaults mirror member-opened tickets.
     const enforceUserLimit = options.enforceUserLimit ?? true;
     const source = options.source ?? "discord";
+    const type = options.type ?? "regular";
+    if (!isTicketType(type)) {
+      throw new UserError("Unknown ticket type.");
+    }
+    const metadata = options.metadata ?? null;
     const automated = source === "webhook";
     const openedById = options.openedById ?? member.id;
     const openedForSomeoneElse = openedById !== member.id;
@@ -294,6 +302,8 @@ export class TicketService {
         closedBy: null,
         closeReason: null,
         source,
+        type,
+        metadata,
         externalId: options.externalId ?? null,
       };
 

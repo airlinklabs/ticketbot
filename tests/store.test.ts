@@ -36,6 +36,8 @@ function makeTicket(overrides: Partial<Ticket> & Pick<Ticket, "id" | "channelId"
     closedBy: null,
     closeReason: null,
     source: "discord",
+    type: "regular",
+    metadata: null,
     externalId: null,
     ...overrides,
   };
@@ -217,6 +219,32 @@ test("store allocates sequential ticket numbers", async (t) => {
     numbers.sort((a, b) => a - b),
     Array.from({ length: 20 }, (_, index) => index + 1),
   );
+});
+
+// Ticket type and JSON metadata must round-trip through SQLite.
+test("store persists ticket types and metadata", async (t) => {
+  const { store } = await withStore(t);
+
+  const alert = makeTicket({
+    id: "t1",
+    channelId: "channel-1",
+    number: 1,
+    type: "security",
+    metadata: {
+      severity: "critical",
+      server: "Test-evoker",
+      findingCount: "1",
+      url: "https://panel.example/radar",
+      body: "Alert body",
+    },
+  });
+  await store.addTicket(alert);
+  assert.deepEqual(await store.getTicketByChannel("channel-1"), alert);
+
+  await store.saveTicket({ ...alert, type: "regular", metadata: { severity: "low" } });
+  const updated = await store.getTicketByChannel("channel-1");
+  assert.equal(updated?.type, "regular");
+  assert.deepEqual(updated?.metadata, { severity: "low" });
 });
 
 // Webhook idempotency lookups are scoped per guild.

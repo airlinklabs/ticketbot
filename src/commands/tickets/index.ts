@@ -12,8 +12,8 @@ import {
   SlashCommandBuilder,
   type ChatInputCommandInteraction,
 } from "discord.js";
-import type { BotContext } from "../context.js";
-import { UserError } from "../errors.js";
+import type { BotContext } from "../../context.js";
+import { UserError } from "../../errors.js";
 import { addSubcommand, handleAddCommand } from "./add.js";
 import { claimSubcommand, handleClaimCommand } from "./claim.js";
 import { closeSubcommand, handleCloseCommand } from "./close.js";

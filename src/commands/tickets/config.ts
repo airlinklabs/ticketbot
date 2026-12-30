@@ -8,12 +8,12 @@ import {
   type ChatInputCommandInteraction,
   SlashCommandSubcommandBuilder,
 } from "discord.js";
-import { isSendableGuildChannel } from "../channels.js";
-import { fetchActor, type BotContext } from "../context.js";
-import { buildConfigEmbed } from "../embeds/index.js";
-import { UserError } from "../errors.js";
-import { isAdministrator } from "../permissions.js";
-import { DEFAULT_MAX_OPEN_PER_USER, type GuildConfig } from "../types.js";
+import { isSendableGuildChannel } from "../../channels.js";
+import { fetchActor, type BotContext } from "../../context.js";
+import { buildConfigEmbed } from "../../embeds/index.js";
+import { UserError } from "../../errors.js";
+import { isAdministrator } from "../../permissions.js";
+import { DEFAULT_MAX_OPEN_PER_USER, type GuildConfig } from "../../types.js";
 
 /** Builds the `/ticket config` subcommand definition. */
 export function configSubcommand(): SlashCommandSubcommandBuilder {

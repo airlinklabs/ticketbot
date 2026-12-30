@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildPanelRow, buildTicketButtons } from "../src/buttons/index.js";
-import { ticketCommand } from "../src/commands/index.js";
+import { ticketCommand } from "../src/commands/tickets/index.js";
 import { CustomIds, InputIds } from "../src/constants.js";
 import {
   buildCloseLogEmbed,
@@ -64,7 +64,12 @@ test("/ticket command exposes all expected subcommands", () => {
   const openCommand = (json.options ?? []).find((option) => option.name === "open");
   assert.deepEqual(
     (openCommand?.options ?? []).map((option) => option.name),
-    ["user", "subject", "details"],
+    ["user", "subject", "details", "type"],
+  );
+  const typeOption = (openCommand?.options ?? []).find((option) => option.name === "type");
+  assert.deepEqual(
+    typeOption?.choices?.map((choice) => choice.value),
+    ["regular", "security"],
   );
   // `/ticket rename` works with no name option by opening the rename modal.
   const renameCommand = (json.options ?? []).find((option) => option.name === "rename");
@@ -205,6 +210,41 @@ test("ticket, config, and stats embeds render current state", () => {
     total: 7,
   }).toJSON();
   assert.equal(statsEmbed.fields?.find((field) => field.name === "Total tickets")?.value, "7");
+});
+
+// Each ticket type renders a distinct embed layout.
+test("security ticket type uses the dedicated security alert embed", () => {
+  const alertEmbed = buildTicketEmbed({
+    ...openTicket,
+    type: "security",
+    source: "webhook",
+    subject: "Suspicious files on Test-evoker",
+    details: "**Severity:** critical\n\nBody text",
+    metadata: {
+      severity: "critical",
+      server: "Test-evoker",
+      findingCount: "1",
+      url: "https://free.hyper-krank.eu/admin/radar",
+      body: "Body text",
+    },
+  }).toJSON();
+
+  assert.match(alertEmbed.title ?? "", /^🚨 Security Alert #0007 — Suspicious files/);
+  assert.equal(alertEmbed.description, "Body text");
+  assert.equal(alertEmbed.color, 0xed4245);
+  assert.equal(alertEmbed.fields?.find((field) => field.name === "Severity")?.value, "critical");
+  assert.equal(alertEmbed.fields?.find((field) => field.name === "Server")?.value, "Test-evoker");
+  assert.equal(alertEmbed.fields?.find((field) => field.name === "Findings")?.value, "1");
+  assert.equal(
+    alertEmbed.fields?.find((field) => field.name === "Opened by")?.value,
+    "Opened automatically",
+  );
+  assert.match(
+    alertEmbed.fields?.find((field) => field.name === "Radar")?.value ?? "",
+    /View finding in radar/,
+  );
+  assert.doesNotMatch(JSON.stringify(alertEmbed), /<@owner-1>/);
+  assert.match(alertEmbed.footer?.text ?? "", /^Security Alert/);
 });
 
 // The close result embed must accurately report transcript/log/channel outcomes.

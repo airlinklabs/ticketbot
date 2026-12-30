@@ -7,6 +7,7 @@ Members open private tickets from a panel; staff claim, discuss, and close them.
 ## Features
 
 - **One-click ticket panel** with a customizable title and description
+- **Multiple ticket types** with distinct embeds: regular support tickets and radar security alerts
 - **Private ticket channels** with permission overwrites for the owner, staff role, and bot
 - **Optional intake form** (subject + details) shown in a Discord modal
 - **Claim / unclaim** buttons so staff know who is handling a ticket
@@ -148,7 +149,7 @@ curl -X POST http://localhost:3001/webhooks/tickets \
   }'
 ```
 
-This creates a ticket whose subject comes from `title` and whose details include the severity, server, finding count, body, and link to the radar. Webhook tickets are marked **Opened automatically** and do not mention or ping the ticket owner; only the staff role is pinged. Because this payload has no Discord IDs, the ticket is created in `GUILD_ID` (or the bot's only server) and is owned by `WEBHOOK_OWNER_ID`, falling back to the Discord server owner. If you include a top-level `guildId`, `userId`, or `externalId` on the payload, those override the defaults; `externalId` (or `id`) makes retries idempotent.
+This creates a **Security Alert** ticket whose subject comes from `title`, whose dedicated red/severity-colored embed displays the severity, server, finding count, body, and radar link, and whose details include the same fields for the transcript. Webhook tickets are marked **Opened automatically** and do not mention or ping the ticket owner; only the staff role is pinged. Because this payload has no Discord IDs, the ticket is created in `GUILD_ID` (or the bot's only server) and is owned by `WEBHOOK_OWNER_ID`, falling back to the Discord server owner. If you include a top-level `guildId`, `userId`, or `externalId` on the payload, those override the defaults; `externalId` (or `id`) makes retries idempotent.
 
 #### Triggering a test notification
 
@@ -178,7 +179,7 @@ npm run webhook-test -- --help
 
 #### Generic ticket events
 
-You can also send a Discord server ID, member ID, and subject directly. The optional `externalId` makes retries idempotent.
+You can also send a Discord server ID, member ID, and subject directly. The optional `externalId` makes retries idempotent, and the optional `type` selects the ticket type and embed: `regular` (default) or `security`.
 
 ```bash
 curl -X POST http://localhost:3001/webhooks/tickets \
@@ -188,6 +189,7 @@ curl -X POST http://localhost:3001/webhooks/tickets \
     "userId": "234567890123456789",
     "subject": "Automated alert",
     "details": "An event needs support attention.",
+    "type": "security",
     "externalId": "alert-abc123"
   }'
 ```
@@ -227,7 +229,7 @@ All commands live under `/ticket`.
 
 | Command | Who can use it | Description |
 | --- | --- | --- |
-| `/ticket open user subject [details]` | Staff | Open a ticket on behalf of another member, who becomes the ticket owner |
+| `/ticket open user subject [details] [type]` | Staff | Open a ticket on behalf of another member, who becomes the ticket owner; `type` is `Regular Ticket` (default) or `Security Alert` |
 | `/ticket panel [channel] [title] [description]` | Manage Server | Post the ticket panel with an **Open Ticket** button |
 | `/ticket config staff_role [category] [log_channel] [max_open] [clear_category] [clear_log]` | Manage Server | Configure the ticket system |
 | `/ticket close [reason]` | Ticket owner or staff | Close the ticket in the current channel |
@@ -274,7 +276,7 @@ Older panels, modals, and ticket messages using the legacy `ticket:*` custom IDs
 Ticket data is stored in SQLite through [Drizzle ORM](https://orm.drizzle.team/):
 
 - `guild_configs` — per-server staff role, category, log channel, and open-ticket limit
-- `tickets` — ticket records, status, claim/close metadata, source, and webhook idempotency key
+- `tickets` — ticket records, status, claim/close metadata, source, type (`regular`/`security`), type-specific metadata, and webhook idempotency key
 - `guild_counters` — sequential ticket-number counters per server
 
 Schema definitions live in `src/schema.ts` and SQL migrations in `drizzle/`. Migrations are applied automatically on startup; `npm run db-migrate` applies them without starting the bot.
@@ -301,10 +303,12 @@ src/
 ├── import-json.ts    # Import legacy data/tickets.json into SQLite
 ├── test-webhook.ts   # Test notification payload builder and sender
 ├── test-webhook-cli.ts # CLI for sending test webhook notifications
-├── commands/         # /ticket command definition and one file per subcommand
+├── commands/
+│   └── tickets/      # /ticket definition and one file per subcommand
 ├── buttons/          # Panel/ticket button builders and click handler
 ├── modals/           # Open/close/rename modal builders and submit handlers
-├── embeds/           # One file per embed builder
+├── embeds/           # One file per embed builder (regular and security tickets)
+├── ticket-types.ts   # Ticket type guards and display labels
 ├── context.ts        # Shared interaction context and helpers
 ├── interactions.ts   # Interaction router and error response boundary
 ├── service.ts        # Ticket business logic (open, claim, close, permissions)

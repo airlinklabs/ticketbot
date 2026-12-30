@@ -39,6 +39,7 @@ test("webhook event parser validates and normalizes ticket input", () => {
       userId: "234567890123456789",
       subject: "  Help needed  ",
       details: "",
+      type: "regular",
       externalId: "event-42",
     },
   );
@@ -82,6 +83,28 @@ test("webhook event parser accepts radar scan.finding notifications", () => {
   assert.match(event.details ?? "", /\*\*Findings:\*\* 1/);
   assert.match(event.details ?? "", /1 findings\. Highest severity: critical\./);
   assert.match(event.details ?? "", /\[View in radar\]\(https:\/\/free\.hyper-krank\.eu\/admin\/radar\)/);
+  assert.equal(event.type, "security");
+  assert.deepEqual(event.metadata, {
+    severity: "critical",
+    server: "Test-evoker",
+    findingCount: "1",
+    url: "https://free.hyper-krank.eu/admin/radar",
+    body: "1 findings. Highest severity: critical.",
+  });
+});
+
+// Generic payloads can request a known ticket type and reject unknown ones.
+test("generic webhook payload accepts known ticket types and rejects invalid types", () => {
+  const base = {
+    guildId: "123456789012345678",
+    userId: "234567890123456789",
+    subject: "Security review",
+  };
+  assert.equal(parseTicketWebhookEvent({ ...base, type: "security" }).type, "security");
+  assert.throws(
+    () => parseTicketWebhookEvent({ ...base, type: "unknown" }),
+    /type must be one of/,
+  );
 });
 
 // Titles are required and non-http(s) URLs are dropped from details.
@@ -127,6 +150,8 @@ test("webhook receiver creates a ticket from a scan.finding payload", async () =
         details: string;
         enforceUserLimit: boolean | undefined;
         source: string | undefined;
+        type: string | undefined;
+        metadata: unknown;
       }
     | null = null;
   const fakeService = {
@@ -136,7 +161,7 @@ test("webhook receiver creates a ticket from a scan.finding payload", async () =
       member: { id: string },
       subject: string,
       details: string,
-      options?: { enforceUserLimit?: boolean; source?: string },
+      options?: { enforceUserLimit?: boolean; source?: string; type?: string; metadata?: unknown },
     ): Promise<Ticket> => {
       captured = {
         ownerId: member.id,
@@ -144,6 +169,8 @@ test("webhook receiver creates a ticket from a scan.finding payload", async () =
         details,
         enforceUserLimit: options?.enforceUserLimit,
         source: options?.source,
+        type: options?.type,
+        metadata: options?.metadata,
       };
       return {
         id: `${guild.id}-1`,
@@ -160,6 +187,7 @@ test("webhook receiver creates a ticket from a scan.finding payload", async () =
         closedAt: null,
         closedBy: null,
         closeReason: null,
+        type: "security",
       };
     },
   } as unknown as TicketService;
@@ -187,6 +215,8 @@ test("webhook receiver creates a ticket from a scan.finding payload", async () =
     assert.equal(captured?.subject, "Suspicious files on Test-evoker");
     assert.equal(captured?.enforceUserLimit, false);
     assert.equal(captured?.source, "webhook");
+    assert.equal(captured?.type, "security");
+    assert.equal((captured?.metadata as { server?: string }).server, "Test-evoker");
     assert.match(captured?.details ?? "", /\*\*Server:\*\* Test-evoker/);
   } finally {
     await receiver.close();

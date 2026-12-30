@@ -6,9 +6,9 @@ import {
   type ChatInputCommandInteraction,
   SlashCommandSubcommandBuilder,
 } from "discord.js";
-import { Limits } from "../constants.js";
-import { fetchActor, type BotContext } from "../context.js";
-import { buildCloseResultEmbed } from "../embeds/index.js";
+import { Limits } from "../../constants.js";
+import { fetchActor, type BotContext } from "../../context.js";
+import { buildCloseResultEmbed } from "../../embeds/index.js";
 
 /** Builds the `/ticket close` subcommand definition. */
 export function closeSubcommand(): SlashCommandSubcommandBuilder {

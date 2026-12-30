@@ -11,12 +11,24 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { AppDatabase } from "./db.js";
 import { guildConfigs, guildCounters, tickets } from "./schema.js";
-import type { GuildConfig, Ticket, TicketStats } from "./types.js";
+import type { GuildConfig, Ticket, TicketMetadata, TicketStats } from "./types.js";
 
 /** Inferred SELECT row shape for the `tickets` table. */
 type TicketRow = typeof tickets.$inferSelect;
 /** Inferred INSERT/upsert shape for the `tickets` table. */
 type TicketInsert = typeof tickets.$inferInsert;
+
+/** Parses stored ticket metadata JSON, ignoring malformed legacy values. */
+function parseTicketMetadata(raw: string | null): TicketMetadata | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+    return parsed as TicketMetadata;
+  } catch {
+    return null;
+  }
+}
 
 /** Converts a database row into the app's `Ticket` domain object. */
 function toTicket(row: TicketRow): Ticket {
@@ -37,6 +49,8 @@ function toTicket(row: TicketRow): Ticket {
     closedBy: row.closedBy,
     closeReason: row.closeReason,
     source: row.source,
+    type: row.type,
+    metadata: parseTicketMetadata(row.metadata),
     externalId: row.externalId,
   };
 }
@@ -64,6 +78,8 @@ function toTicketRow(ticket: Ticket): TicketInsert {
     closedBy: ticket.closedBy,
     closeReason: ticket.closeReason,
     source: ticket.source ?? "discord",
+    type: ticket.type ?? "regular",
+    metadata: ticket.metadata ? JSON.stringify(ticket.metadata) : null,
     externalId: ticket.externalId ?? null,
   };
 }
@@ -217,6 +233,8 @@ export class TicketStore {
           closedBy: row.closedBy,
           closeReason: row.closeReason,
           source: row.source,
+          type: row.type,
+          metadata: row.metadata,
           externalId: row.externalId,
         },
       })

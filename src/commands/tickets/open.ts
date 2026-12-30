@@ -6,11 +6,12 @@ import {
   type ChatInputCommandInteraction,
   SlashCommandSubcommandBuilder,
 } from "discord.js";
-import { Limits } from "../constants.js";
-import { fetchActor, type BotContext } from "../context.js";
-import { buildTicketOpenedEmbed } from "../embeds/index.js";
-import { UserError } from "../errors.js";
-import { isStaff } from "../permissions.js";
+import { Limits } from "../../constants.js";
+import { fetchActor, type BotContext } from "../../context.js";
+import { buildTicketOpenedEmbed } from "../../embeds/index.js";
+import { UserError } from "../../errors.js";
+import { isTicketType } from "../../ticket-types.js";
+import { isStaff } from "../../permissions.js";
 
 /** Builds the `/ticket open` subcommand definition. */
 export function openSubcommand(): SlashCommandSubcommandBuilder {
@@ -36,6 +37,16 @@ export function openSubcommand(): SlashCommandSubcommandBuilder {
         .setName("details")
         .setDescription("Optional details for the ticket")
         .setMaxLength(Limits.Details)
+        .setRequired(false),
+    )
+    .addStringOption((option) =>
+      option
+        .setName("type")
+        .setDescription("Ticket type (defaults to Regular Ticket)")
+        .addChoices(
+          { name: "Regular Ticket", value: "regular" },
+          { name: "Security Alert", value: "security" },
+        )
         .setRequired(false),
     );
 }
@@ -65,11 +76,16 @@ export async function handleOpenCommand(
 
   const subject = interaction.options.getString("subject", true);
   const details = interaction.options.getString("details") ?? "";
+  const rawType = interaction.options.getString("type") ?? "regular";
+  if (!isTicketType(rawType)) {
+    throw new UserError("Unknown ticket type.");
+  }
 
   // Defer because channel creation can take longer than Discord's 3s reply window.
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const ticket = await context.service.openTicket(guild, target, subject, details, {
     openedById: actor.id,
+    type: rawType,
   });
   await interaction.editReply({
     embeds: [buildTicketOpenedEmbed(ticket, actor.id)],

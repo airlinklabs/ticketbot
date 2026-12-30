@@ -10,7 +10,7 @@ import {
   type BaseInteraction,
 } from "discord.js";
 import { handleButtonInteraction } from "./buttons/index.js";
-import { handleTicketCommand } from "./commands/index.js";
+import { handleTicketCommand } from "./commands/tickets/index.js";
 import type { BotContext } from "./context.js";
 import { buildErrorEmbed } from "./embeds/index.js";
 import { UserError } from "./errors.js";

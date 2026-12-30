@@ -9,8 +9,8 @@ import {
   type ChatInputCommandInteraction,
   SlashCommandSubcommandBuilder,
 } from "discord.js";
-import { fetchActor, type BotContext } from "../context.js";
-import { buildRenameModal } from "../modals/index.js";
+import { fetchActor, type BotContext } from "../../context.js";
+import { buildRenameModal } from "../../modals/index.js";
 
 /** Builds the `/ticket rename` subcommand definition. */
 export function renameSubcommand(): SlashCommandSubcommandBuilder {

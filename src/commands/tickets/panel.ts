@@ -7,12 +7,12 @@ import {
   type ChatInputCommandInteraction,
   SlashCommandSubcommandBuilder,
 } from "discord.js";
-import { isSendableGuildChannel } from "../channels.js";
-import { fetchActor, type BotContext } from "../context.js";
-import { buildPanelEmbed, buildPanelPostedEmbed } from "../embeds/index.js";
-import { UserError } from "../errors.js";
-import { isAdministrator } from "../permissions.js";
-import { buildPanelRow } from "../buttons/index.js";
+import { isSendableGuildChannel } from "../../channels.js";
+import { fetchActor, type BotContext } from "../../context.js";
+import { buildPanelEmbed, buildPanelPostedEmbed } from "../../embeds/index.js";
+import { UserError } from "../../errors.js";
+import { isAdministrator } from "../../permissions.js";
+import { buildPanelRow } from "../../buttons/index.js";
 
 /** Builds the `/ticket panel` subcommand definition. */
 export function panelSubcommand(): SlashCommandSubcommandBuilder {

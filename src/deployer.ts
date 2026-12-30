@@ -9,7 +9,7 @@
  * - globally for all servers (Discord may take up to an hour to propagate).
  */
 import type { Client, Guild } from "discord.js";
-import { ticketCommand } from "./commands/index.js";
+import { ticketCommand } from "./commands/tickets/index.js";
 
 /** Discord.js guild fetch fallback used only when the guild is not cached. */
 async function resolveConfiguredGuild(client: Client, guildId: string): Promise<Guild> {

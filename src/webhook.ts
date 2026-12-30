@@ -15,7 +15,8 @@ import { Limits, WEBHOOK_PATH } from "./constants.js";
 import { UserError } from "./errors.js";
 import type { TicketService } from "./service.js";
 import { isSnowflake, truncateText } from "./utils.js";
-import type { Ticket } from "./types.js";
+import { isTicketType } from "./ticket-types.js";
+import type { Ticket, TicketMetadata, TicketType } from "./types.js";
 
 // Cap request bodies so a malformed/hostile sender cannot buffer arbitrary data.
 const MAX_BODY_BYTES = 16 * 1024;
@@ -28,6 +29,8 @@ export interface TicketWebhookEvent {
   userId?: string;
   subject: string;
   details: string;
+  type: TicketType;
+  metadata?: TicketMetadata;
   externalId?: string;
 }
 
@@ -163,9 +166,20 @@ function parseScanFinding(value: Record<string, unknown>): TicketWebhookEvent {
     lines.push(`[View in radar](${url})`);
   }
 
+  // Radar findings become security-alert tickets with structured metadata so
+  // they render with the dedicated security-alert embed.
+  const metadata: TicketMetadata = {
+    severity: severity ?? null,
+    server: server ?? null,
+    findingCount: count ?? null,
+    url,
+    body: body ?? null,
+  };
   const event: TicketWebhookEvent = {
     subject,
     details: truncateText(lines.join("\n"), Limits.Details),
+    type: "security",
+    metadata,
   };
   // Optional routing/identity fields are only attached when present.
   const guildId = parseOptionalIdentity(value, "guildId", "Discord server ID");
@@ -213,6 +227,18 @@ export function parseTicketWebhookEvent(value: unknown): TicketWebhookEvent {
   if (details !== undefined && (typeof details !== "string" || details.length > Limits.Details)) {
     throw new RequestError(`details must be a string of at most ${Limits.Details} characters.`, 400);
   }
+  // Optional generic ticket type; omitted values remain regular tickets.
+  const rawType = value["type"];
+  let type: TicketType = "regular";
+  if (rawType !== undefined && rawType !== null) {
+    if (!isTicketType(rawType)) {
+      throw new RequestError(
+        `type must be one of: ${["regular", "security"].join(", ")}.`,
+        400,
+      );
+    }
+    type = rawType;
+  }
   const externalId = parseExternalId(value);
 
   const event: TicketWebhookEvent = {
@@ -220,6 +246,7 @@ export function parseTicketWebhookEvent(value: unknown): TicketWebhookEvent {
     userId,
     subject,
     details: typeof details === "string" ? details : "",
+    type,
   };
   if (externalId !== undefined) event.externalId = externalId;
   return event;
@@ -378,6 +405,8 @@ export function startTicketWebhookServer(
         return service.openTicket(guild, member, event.subject, event.details, {
           enforceUserLimit: false,
           source: "webhook",
+          type: event.type,
+          metadata: event.metadata ?? null,
           externalId: event.externalId ?? null,
         });
       };
@@ -443,5 +472,6 @@ function ticketResponse(ticket: Ticket): Record<string, unknown> {
     guildId: ticket.guildId,
     channelId: ticket.channelId,
     status: ticket.status,
+    type: ticket.type ?? "regular",
   };
 }

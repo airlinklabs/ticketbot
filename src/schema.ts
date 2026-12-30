@@ -80,6 +80,10 @@ export const tickets = sqliteTable(
     closeReason: text("close_reason"),
     /** Origin of the ticket; defaults to "discord" for legacy rows. */
     source: text("source", { enum: ["discord", "webhook"] }).notNull().default("discord"),
+    /** Ticket category; selects which ticket embed is rendered. */
+    type: text("type", { enum: ["regular", "security"] }).notNull().default("regular"),
+    /** JSON-encoded type-specific metadata (for example radar alert details). */
+    metadata: text("metadata"),
     /** Caller-supplied webhook idempotency key. */
     externalId: text("external_id"),
   },

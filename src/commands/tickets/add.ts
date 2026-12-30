@@ -5,9 +5,9 @@ import {
   type ChatInputCommandInteraction,
   SlashCommandSubcommandBuilder,
 } from "discord.js";
-import { fetchActor, type BotContext } from "../context.js";
-import { UserError } from "../errors.js";
-import { formatTicketNumber } from "../utils.js";
+import { fetchActor, type BotContext } from "../../context.js";
+import { UserError } from "../../errors.js";
+import { formatTicketNumber } from "../../utils.js";
 
 /** Builds the `/ticket add` subcommand definition. */
 export function addSubcommand(): SlashCommandSubcommandBuilder {

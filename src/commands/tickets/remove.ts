@@ -5,8 +5,8 @@ import {
   type ChatInputCommandInteraction,
   SlashCommandSubcommandBuilder,
 } from "discord.js";
-import { fetchActor, type BotContext } from "../context.js";
-import { formatTicketNumber } from "../utils.js";
+import { fetchActor, type BotContext } from "../../context.js";
+import { formatTicketNumber } from "../../utils.js";
 
 /** Builds the `/ticket remove` subcommand definition. */
 export function removeSubcommand(): SlashCommandSubcommandBuilder {

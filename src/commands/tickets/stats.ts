@@ -6,10 +6,10 @@ import {
   type ChatInputCommandInteraction,
   SlashCommandSubcommandBuilder,
 } from "discord.js";
-import { fetchActor, type BotContext } from "../context.js";
-import { buildStatsEmbed } from "../embeds/index.js";
-import { UserError } from "../errors.js";
-import { isStaff } from "../permissions.js";
+import { fetchActor, type BotContext } from "../../context.js";
+import { buildStatsEmbed } from "../../embeds/index.js";
+import { UserError } from "../../errors.js";
+import { isStaff } from "../../permissions.js";
 
 /** Builds the `/ticket stats` subcommand definition. */
 export function statsSubcommand(): SlashCommandSubcommandBuilder {
