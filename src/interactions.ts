@@ -1,0 +1,432 @@
+import {
+  CategoryChannel,
+  MessageFlags,
+  type BaseInteraction,
+  type ButtonInteraction,
+  type ChatInputCommandInteraction,
+  type Guild,
+  type GuildMember,
+  type ModalSubmitInteraction,
+} from "discord.js";
+import { isSendableGuildChannel } from "./channels.js";
+import { CustomIds, InputIds } from "./constants.js";
+import { UserError } from "./errors.js";
+import { isAdministrator, isStaff } from "./permissions.js";
+import type { TicketService } from "./service.js";
+import type { TicketStore } from "./store.js";
+import { DEFAULT_MAX_OPEN_PER_USER, type GuildConfig } from "./types.js";
+import {
+  buildCloseModal,
+  buildCloseResultEmbed,
+  buildConfigEmbed,
+  buildErrorEmbed,
+  buildOpenModal,
+  buildPanelEmbed,
+  buildPanelPostedEmbed,
+  buildPanelRow,
+  buildStatsEmbed,
+  buildTicketButtons,
+  buildTicketEmbed,
+  buildTicketOpenedEmbed,
+} from "./ui.js";
+import { formatTicketNumber } from "./utils.js";
+
+export interface BotContext {
+  store: TicketStore;
+  service: TicketService;
+}
+
+async function fetchActor(guild: Guild, userId: string): Promise<GuildMember> {
+  try {
+    return await guild.members.fetch(userId);
+  } catch {
+    throw new UserError("I couldn't verify your membership in this server. Please try again.");
+  }
+}
+
+function getOptionalTextInput(interaction: ModalSubmitInteraction, customId: string): string {
+  try {
+    return interaction.fields.getTextInputValue(customId).trim();
+  } catch {
+    return "";
+  }
+}
+
+export async function handleInteraction(
+  interaction: BaseInteraction,
+  context: BotContext,
+): Promise<void> {
+  if (interaction.isChatInputCommand()) {
+    if (interaction.commandName === "ticket") {
+      await handleTicketCommand(interaction, context);
+    }
+    return;
+  }
+
+  if (interaction.isButton()) {
+    await handleButtonInteraction(interaction, context);
+    return;
+  }
+
+  if (interaction.isModalSubmit()) {
+    if (
+      interaction.customId === CustomIds.OpenModal ||
+      interaction.customId === CustomIds.CloseModal
+    ) {
+      await handleModalSubmit(interaction, context);
+    }
+  }
+}
+
+async function handleTicketCommand(
+  interaction: ChatInputCommandInteraction,
+  context: BotContext,
+): Promise<void> {
+  if (!interaction.inCachedGuild()) {
+    throw new UserError("The `/ticket` command can only be used inside a server.");
+  }
+
+  const { guild } = interaction;
+  const subcommand = interaction.options.getSubcommand(true);
+
+  switch (subcommand) {
+    case "open": {
+      const actor = await fetchActor(guild, interaction.user.id);
+      const config = await context.store.getGuildConfig(guild.id);
+      if (!isStaff(actor, config)) {
+        throw new UserError("Only support staff can open tickets on behalf of other members.");
+      }
+
+      const targetUser = interaction.options.getUser("user", true);
+      if (targetUser.bot) {
+        throw new UserError("Tickets cannot be opened for bots.");
+      }
+      const target = await guild.members.fetch(targetUser.id).catch(() => null);
+      if (!target) {
+        throw new UserError("I couldn't find that member in this server.");
+      }
+
+      const subject = interaction.options.getString("subject", true);
+      const details = interaction.options.getString("details") ?? "";
+
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const ticket = await context.service.openTicket(guild, target, subject, details, {
+        openedById: actor.id,
+      });
+      await interaction.editReply({
+        embeds: [buildTicketOpenedEmbed(ticket, actor.id)],
+        allowedMentions: { parse: [] },
+      });
+      return;
+    }
+
+    case "panel": {
+      const actor = await fetchActor(guild, interaction.user.id);
+      if (!isAdministrator(actor)) {
+        throw new UserError("You need the **Manage Server** permission to post the ticket panel.");
+      }
+
+      const selectedChannel = interaction.options.getChannel("channel");
+      const targetChannel = selectedChannel ?? interaction.channel;
+      if (!isSendableGuildChannel(targetChannel)) {
+        throw new UserError("Choose a text or announcement channel for the ticket panel.");
+      }
+
+      const title = interaction.options.getString("title");
+      const description = interaction.options.getString("description");
+
+      await targetChannel.send({
+        embeds: [buildPanelEmbed(title, description)],
+        components: [buildPanelRow()],
+        allowedMentions: { parse: [] },
+      });
+
+      await interaction.reply({
+        embeds: [buildPanelPostedEmbed(targetChannel.id)],
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+
+    case "config": {
+      const actor = await fetchActor(guild, interaction.user.id);
+      if (!isAdministrator(actor)) {
+        throw new UserError("You need the **Manage Server** permission to configure tickets.");
+      }
+
+      const staffRole = interaction.options.getRole("staff_role", true);
+      if (staffRole.id === guild.id) {
+        throw new UserError("The @everyone role cannot be used as the staff role.");
+      }
+      if (staffRole.managed) {
+        throw new UserError("Choose a regular role, not a role managed by an integration or bot.");
+      }
+
+      const category = interaction.options.getChannel("category");
+      if (category !== null && !(category instanceof CategoryChannel)) {
+        throw new UserError("The ticket category must be a server category.");
+      }
+
+      const logChannel = interaction.options.getChannel("log_channel");
+      if (logChannel !== null && !isSendableGuildChannel(logChannel)) {
+        throw new UserError("The log channel must be a text or announcement channel.");
+      }
+
+      const maxOpen = interaction.options.getInteger("max_open");
+      const clearCategory = interaction.options.getBoolean("clear_category") ?? false;
+      const clearLog = interaction.options.getBoolean("clear_log") ?? false;
+      if (clearCategory && category !== null) {
+        throw new UserError("Choose either a ticket `category` or `clear_category`, not both.");
+      }
+      if (clearLog && logChannel !== null) {
+        throw new UserError("Choose either a `log_channel` or `clear_log`, not both.");
+      }
+
+      const previous = await context.store.getGuildConfig(guild.id);
+      const config: GuildConfig = {
+        staffRoleId: staffRole.id,
+        categoryId: clearCategory ? null : (category?.id ?? previous?.categoryId ?? null),
+        logChannelId: clearLog ? null : (logChannel?.id ?? previous?.logChannelId ?? null),
+        maxOpenPerUser: maxOpen ?? previous?.maxOpenPerUser ?? DEFAULT_MAX_OPEN_PER_USER,
+      };
+
+      await context.store.setGuildConfig(guild.id, config);
+
+      await interaction.reply({
+        embeds: [buildConfigEmbed(config, previous !== undefined)],
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+
+    case "close": {
+      const actor = await fetchActor(guild, interaction.user.id);
+      const reason = interaction.options.getString("reason") ?? "";
+
+      // Check access before deferring so non-members of the ticket get a clear error.
+      await context.service.getClosableTicket(guild, interaction.channelId, actor);
+
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const result = await context.service.closeTicket(guild, interaction.channelId, actor, reason);
+      await interaction.editReply({ embeds: [buildCloseResultEmbed(result)] });
+      return;
+    }
+
+    case "claim": {
+      const actor = await fetchActor(guild, interaction.user.id);
+      const { ticket, unclaiming } = await context.service.claimTicket(
+        guild,
+        interaction.channelId,
+        actor,
+      );
+      await context.service.refreshTicketMessage(guild, ticket);
+
+      await interaction.reply({
+        content: unclaiming
+          ? `You unclaimed ticket #${formatTicketNumber(ticket.number)}.`
+          : `You claimed ticket #${formatTicketNumber(ticket.number)}.`,
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+
+    case "add": {
+      const actor = await fetchActor(guild, interaction.user.id);
+      const targetUser = interaction.options.getUser("user", true);
+      const target = await guild.members.fetch(targetUser.id).catch(() => null);
+      if (!target) {
+        throw new UserError("I couldn't find that member in this server.");
+      }
+
+      const ticket = await context.service.addParticipant(guild, interaction.channelId, actor, target);
+      await interaction.reply({
+        content: `${target} was added to ticket #${formatTicketNumber(ticket.number)} by ${actor}.`,
+        allowedMentions: { users: [target.id] },
+      });
+      return;
+    }
+
+    case "remove": {
+      const actor = await fetchActor(guild, interaction.user.id);
+      const targetUser = interaction.options.getUser("user", true);
+      const ticket = await context.service.removeParticipant(
+        guild,
+        interaction.channelId,
+        actor,
+        targetUser.id,
+      );
+
+      await interaction.reply({
+        content: `Removed <@${targetUser.id}> from ticket #${formatTicketNumber(ticket.number)}.`,
+        allowedMentions: { parse: [] },
+      });
+      return;
+    }
+
+    case "rename": {
+      const actor = await fetchActor(guild, interaction.user.id);
+      const rawName = interaction.options.getString("name", true);
+      const result = await context.service.renameTicket(guild, interaction.channelId, actor, rawName);
+
+      if (!result.changed) {
+        await interaction.reply({
+          content: `This ticket is already named \`${result.name}\`.`,
+          flags: MessageFlags.Ephemeral,
+        });
+      } else {
+        await interaction.reply({ content: `Renamed this ticket to \`${result.name}\`.` });
+      }
+      return;
+    }
+
+    case "stats": {
+      const actor = await fetchActor(guild, interaction.user.id);
+      const config = await context.store.getGuildConfig(guild.id);
+      if (!isStaff(actor, config)) {
+        throw new UserError("Only support staff or server managers can view ticket statistics.");
+      }
+
+      await interaction.reply({
+        embeds: [buildStatsEmbed(await context.store.getStats(guild.id))],
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+
+    default:
+      throw new Error(`Unknown /ticket subcommand: ${subcommand}`);
+  }
+}
+
+async function handleButtonInteraction(
+  interaction: ButtonInteraction,
+  context: BotContext,
+): Promise<void> {
+  switch (interaction.customId) {
+    case CustomIds.OpenButton: {
+      if (!interaction.inCachedGuild()) {
+        throw new UserError("Tickets can only be opened inside a server.");
+      }
+      await interaction.showModal(buildOpenModal());
+      return;
+    }
+
+    case CustomIds.ClaimButton: {
+      if (!interaction.inCachedGuild()) {
+        throw new UserError("Tickets can only be managed inside a server.");
+      }
+
+      const actor = await fetchActor(interaction.guild, interaction.user.id);
+      const { ticket, unclaiming } = await context.service.claimTicket(
+        interaction.guild,
+        interaction.channelId,
+        actor,
+      );
+
+      await interaction.update({
+        embeds: [buildTicketEmbed(ticket)],
+        components: buildTicketButtons(ticket),
+        allowedMentions: { parse: [] },
+      });
+
+      if (unclaiming) {
+        console.log(`[ticket] ${actor.user.tag} unclaimed ${ticket.id}`);
+      }
+      return;
+    }
+
+    case CustomIds.CloseButton: {
+      if (!interaction.inCachedGuild()) {
+        throw new UserError("Tickets can only be managed inside a server.");
+      }
+
+      const actor = await fetchActor(interaction.guild, interaction.user.id);
+      const ticket = await context.service.getClosableTicket(
+        interaction.guild,
+        interaction.channelId,
+        actor,
+      );
+      await interaction.showModal(buildCloseModal(ticket));
+      return;
+    }
+
+    default:
+      return;
+  }
+}
+
+async function handleModalSubmit(
+  interaction: ModalSubmitInteraction,
+  context: BotContext,
+): Promise<void> {
+  if (!interaction.inCachedGuild()) {
+    throw new UserError("Tickets can only be managed inside a server.");
+  }
+
+  const { guild } = interaction;
+
+  if (interaction.customId === CustomIds.OpenModal) {
+    const subject = getOptionalTextInput(interaction, InputIds.Subject);
+    const details = getOptionalTextInput(interaction, InputIds.Details);
+    const actor = await fetchActor(guild, interaction.user.id);
+
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const ticket = await context.service.openTicket(guild, actor, subject, details);
+    await interaction.editReply({ embeds: [buildTicketOpenedEmbed(ticket)] });
+    return;
+  }
+
+  if (interaction.customId === CustomIds.CloseModal) {
+    const reason = getOptionalTextInput(interaction, InputIds.CloseReason);
+    const actor = await fetchActor(guild, interaction.user.id);
+    const channelId = interaction.channelId;
+    if (!channelId) {
+      throw new UserError("This ticket close form must be submitted from inside the ticket channel.");
+    }
+
+    // Validate before deferring. The service re-checks inside closeTicket in case
+    // the ticket changes state while Discord delivers the interaction.
+    await context.service.getClosableTicket(guild, channelId, actor);
+
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const result = await context.service.closeTicket(guild, channelId, actor, reason);
+    await interaction.editReply({ embeds: [buildCloseResultEmbed(result)] });
+  }
+}
+
+/**
+ * Sends a user-safe error response for any interaction that failed. Unexpected
+ * errors are logged in full but never exposed to Discord users.
+ */
+export async function respondWithError(interaction: BaseInteraction, error: unknown): Promise<void> {
+  if (!(error instanceof UserError)) {
+    console.error("[ticket] Unexpected interaction error:", error);
+  }
+
+  if (!interaction.isRepliable()) return;
+
+  const message =
+    error instanceof UserError
+      ? error.message
+      : "Something went wrong while processing that. Please try again in a moment.";
+  const payload = {
+    embeds: [buildErrorEmbed(message)],
+    flags: MessageFlags.Ephemeral,
+  } as const;
+
+  try {
+    if (interaction.deferred) {
+      if (interaction.isButton() || interaction.isAnySelectMenu()) {
+        await interaction.followUp(payload);
+      } else {
+        await interaction.editReply({ embeds: payload.embeds });
+      }
+    } else if (interaction.replied) {
+      await interaction.followUp(payload);
+    } else {
+      await interaction.reply(payload);
+    }
+  } catch (responseError) {
+    console.error("[ticket] Failed to send an error response to Discord:", responseError);
+  }
+}

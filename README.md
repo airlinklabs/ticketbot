@@ -1,0 +1,319 @@
+# Support Ticket Bot
+
+A complete Discord ticket system written in TypeScript with [discord.js](https://discord.js.org/).
+
+Members open private tickets from a panel; staff claim, discuss, and close them. Closing a ticket saves an HTML transcript, posts it to a log channel, and removes the ticket channel.
+
+## Features
+
+- **One-click ticket panel** with a customizable title and description
+- **Private ticket channels** with permission overwrites for the owner, staff role, and bot
+- **Optional intake form** (subject + details) shown in a Discord modal
+- **Claim / unclaim** buttons so staff know who is handling a ticket
+- **Close confirmation form** with an optional reason
+- **HTML transcripts** with escaped content, embeds, attachments, and message metadata
+- **Transcript log channel** delivery plus a local copy on the bot host as a fallback
+- **Slash commands** for configuration, claiming, closing, adding/removing members, renaming, and statistics
+- **Per-user ticket limits**, sequential ticket numbers, and automatic cleanup of deleted channels
+- **SQLite persistence** through Drizzle ORM with automatic schema migrations
+- **No privileged intents** required
+
+## How It Works
+
+1. An administrator runs `/ticket config` and then `/ticket panel`.
+2. A member clicks **Open Ticket**, fills in a subject and optional details.
+3. The bot creates a private channel named like `ticket-0001-username`, pings the member and staff role, and posts the ticket controls.
+4. Staff click **Claim** to take ownership, or **Unclaim** to release it.
+5. The owner or staff click **Close Ticket** (or run `/ticket close`), optionally add a reason, and confirm.
+6. The bot:
+   - saves an HTML transcript to the log channel and to `data/transcripts/`
+   - marks the ticket closed and updates the controls
+   - sends a closing notice in the channel
+   - deletes the channel about 5 seconds later (if it has **Manage Channels**)
+7. The member can open a new ticket.
+
+## Prerequisites
+
+- Node.js 20 or newer
+- A Discord application and bot token
+- A Discord server where you can invite the bot
+
+## Setup
+
+### 1. Create and invite the bot
+
+1. Go to the [Discord Developer Portal](https://discord.com/developers/applications) and create an application.
+2. Open **Bot**, then reset/copy the bot token. No privileged gateway intents need to be enabled.
+3. Invite the bot with this URL (replace `YOUR_CLIENT_ID`):
+
+```text
+https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=268561488&integration_type=0&scope=bot%20applications.commands
+```
+
+The permission integer includes:
+
+| Permission | Why it is needed |
+| --- | --- |
+| View Channels | See channels and tickets |
+| Manage Channels | Create, rename, and delete ticket channels |
+| Manage Roles | Apply permission overwrites on ticket channels |
+| Send Messages | Post panels, ticket controls, and closing notices |
+| Embed Links | Post embeds |
+| Attach Files | Upload transcripts to the log channel |
+| Read Message History | Build transcripts |
+| Add Reactions | Optional; included in the recommended invite |
+| Manage Messages | Optional; included in the recommended invite |
+
+### 2. Install and configure
+
+```bash
+npm install
+cp .env.example .env
+```
+
+Edit `.env`:
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `DISCORD_TOKEN` | Yes | — | Bot token from the Developer Portal |
+| `DATABASE_PATH` | No | `./data/tickets.sqlite` | SQLite database file used by Drizzle ORM for tickets, configuration, and counters |
+| `GUILD_ID` | No | — | Register `/ticket` in this server instantly. Leave empty for global commands, which can take up to an hour to appear. |
+| `DATA_DIR` | No | `./data` | Directory for local transcript backups |
+| `AUTO_DEPLOY_COMMANDS` | No | `true` | Register `/ticket` automatically on startup |
+| `WEBHOOK_SECRET` | No | — | Bearer token for the incoming ticket webhook. The receiver is disabled when unset. |
+| `WEBHOOK_HOST` | No | `0.0.0.0` | Host address for the webhook HTTP server |
+| `WEBHOOK_PORT` | No | `3001` | Port for the webhook HTTP server |
+| `WEBHOOK_OWNER_ID` | No | — | Discord user ID used as the ticket owner for webhook payloads without a `userId` (such as scan findings). Defaults to the server owner. |
+
+### 3. Database
+
+Ticket data is stored in a local SQLite database (`data/tickets.sqlite` by default). No database server is required — the parent directory and database file are created automatically.
+
+Database tables are created or updated automatically by Drizzle migrations when the bot starts. You can also apply them manually:
+
+```bash
+npm run db:migrate
+```
+
+To move an existing `data/tickets.json` into SQLite (guild configs, tickets, and counters):
+
+```bash
+npm run db:import-json
+# or pass a specific file:
+# npm run db:import-json -- ./path/to/tickets.json
+```
+
+If you change `src/schema.ts`, generate a new SQL migration in `drizzle/` with `npm run db:generate`.
+
+### 4. Run the bot
+
+Development (auto-restarts on file changes):
+
+```bash
+npm run dev
+```
+
+Production:
+
+```bash
+npm run build
+npm start
+```
+
+On startup the bot logs in and registers `/ticket` (unless automatic deployment is disabled).
+When `WEBHOOK_SECRET` is set, it also starts an authenticated HTTP receiver at `POST /webhooks/tickets`.
+For public deployments, put the receiver behind HTTPS or a trusted TLS-terminating proxy.
+
+### Creating tickets from external events
+
+When `WEBHOOK_SECRET` is set, `POST /webhooks/tickets` accepts two JSON formats and creates a private ticket for each request. Webhook-created tickets bypass the per-member open-ticket limit. Authenticate with `Authorization: Bearer YOUR_WEBHOOK_SECRET`.
+
+#### Scan finding notifications (radar)
+
+The receiver accepts finding notifications directly:
+
+```bash
+curl -X POST http://localhost:3001/webhooks/tickets \
+  -H "Authorization: Bearer YOUR_WEBHOOK_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "kind": "scan.finding",
+    "severity": "critical",
+    "title": "Suspicious files on Test-evoker",
+    "body": "1 findings. Highest severity: critical.",
+    "params": {
+      "server": "Test-evoker",
+      "count": 1,
+      "severity": "critical"
+    },
+    "url": "https://free.hyper-krank.eu/admin/radar"
+  }'
+```
+
+This creates a ticket whose subject comes from `title` and whose details include the severity, server, finding count, body, and link to the radar. Because this payload has no Discord IDs, the ticket is created in `GUILD_ID` (or the bot's only server) and is owned by `WEBHOOK_OWNER_ID`, falling back to the Discord server owner. If you include a top-level `guildId`, `userId`, or `externalId` on the payload, those override the defaults; `externalId` (or `id`) makes retries idempotent.
+
+#### Generic ticket events
+
+You can also send a Discord server ID, member ID, and subject directly. The optional `externalId` makes retries idempotent.
+
+```bash
+curl -X POST http://localhost:3001/webhooks/tickets \
+  -H "Authorization: Bearer YOUR_WEBHOOK_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "guildId": "123456789012345678",
+    "userId": "234567890123456789",
+    "subject": "Automated alert",
+    "details": "An event needs support attention.",
+    "externalId": "alert-abc123"
+  }'
+```
+
+The configured Discord bot must be in the target server, any explicit user must be a member of it, and `/ticket config` must have been completed. A successful response (`201`) includes the created ticket's ID, number, and channel ID; a duplicate `externalId` returns `200` with `duplicate: true`.
+
+To register slash commands separately without starting the bot:
+
+```bash
+npm run deploy        # via tsx (development)
+npm run deploy:dist   # via built dist/ (run npm run build first)
+```
+
+## First-Time Server Setup
+
+Run these commands in your server as an administrator:
+
+```text
+/ticket config staff_role:@Support category:#Tickets log_channel:#ticket-logs max_open:1
+```
+
+Only `staff_role` is required. Leave out `category` to create tickets at the server root, or leave out `log_channel` to keep transcripts only on the bot host.
+
+Then post the panel in your chosen channel:
+
+```text
+/ticket panel channel:#open-a-ticket title:Need help? description:Click the button below to open a private ticket.
+```
+
+`channel`, `title`, and `description` are all optional; the panel is posted in the current channel by default.
+
+> **Updating configuration:** Omitted options keep their existing values. Use `clear_category:true` to create future tickets at the server root, or `clear_log:true` to stop posting transcripts to a log channel.
+
+## Commands
+
+All commands live under `/ticket`.
+
+| Command | Who can use it | Description |
+| --- | --- | --- |
+| `/ticket open user subject [details]` | Staff | Open a ticket on behalf of another member, who becomes the ticket owner |
+| `/ticket panel [channel] [title] [description]` | Manage Server | Post the ticket panel with an **Open Ticket** button |
+| `/ticket config staff_role [category] [log_channel] [max_open] [clear_category] [clear_log]` | Manage Server | Configure the ticket system |
+| `/ticket close [reason]` | Ticket owner or staff | Close the ticket in the current channel |
+| `/ticket claim` | Staff | Claim or unclaim the current ticket (also available as a button) |
+| `/ticket add user` | Staff | Give another member access to the ticket |
+| `/ticket remove user` | Staff | Remove an added member's access |
+| `/ticket rename name` | Ticket owner or staff | Rename the ticket channel |
+| `/ticket stats` | Staff or Manage Server | Show open, claimed, unclaimed, closed, and total counts |
+
+### Who counts as staff?
+
+A member is treated as staff if they have any of:
+
+- the configured **staff role**
+- the **Manage Channels** permission
+- the **Manage Server** permission or **Administrator**
+
+Server managers/administrators can always run administrative commands. Ticket owners can close and rename their own ticket but cannot claim it, add members, or remove members.
+
+Staff can open a ticket for another member with `/ticket open user:@member subject:"..." details:"..."`. The target member becomes the ticket owner (and is notified in the new channel), the member who ran the command gets access to the ticket, and the target member's open-ticket limit still applies. The ticket shows who opened it on their behalf.
+
+## Behaviour Details
+
+### Channel names
+
+New ticket channels are named `ticket-0001-username` using a sanitized ASCII version of the member's username. `/ticket rename` also converts the supplied name into a lowercase Discord-friendly slug.
+
+### Ticket limits
+
+`max_open` controls how many open tickets one member may have at once (default `1`, maximum `10`). If a member reaches the limit, the bot replies with links to their open tickets. If a ticket channel was deleted outside the bot, the bot detects this and lets the member open a new ticket.
+
+### Closing and transcripts
+
+- Closing works even when no log channel is configured. A transcript is always written to `DATA_DIR/transcripts/` when possible.
+- If a log channel is configured, the transcript is uploaded there with a summary embed. If delivery fails, the ticket still closes and the response notes that the local copy was kept.
+- The channel is deleted after roughly 5 seconds if the bot has **Manage Channels**. If not, the ticket is still marked closed, the closing notice stays in the channel, and staff can delete it manually. The member can still open a new ticket.
+- Transcripts include up to the newest 5,000 messages. Message content is HTML-escaped and unsafe URLs are never rendered as links.
+- If the bot is offline when a ticket channel is deleted, startup reconciliation marks the missing ticket closed so members are not blocked.
+
+### Data storage
+
+Ticket data is stored in SQLite through [Drizzle ORM](https://orm.drizzle.team/):
+
+- `guild_configs` — per-server staff role, category, log channel, and open-ticket limit
+- `tickets` — ticket records, status, claim/close metadata, source, and webhook idempotency key
+- `guild_counters` — sequential ticket-number counters per server
+
+Schema definitions live in `src/schema.ts` and SQL migrations in `drizzle/`. Migrations are applied automatically on startup; `npm run db:migrate` applies them without starting the bot.
+
+```text
+data/
+├── tickets.sqlite        # SQLite database (configuration, tickets, counters)
+└── transcripts/          # Local HTML transcript copies (fallback backup)
+```
+
+Back up `data/tickets.sqlite` (and any `-wal`/`-shm` sidecar files while the bot is running) if you want to preserve ticket history. Local transcript files remain in `DATA_DIR/transcripts/`.
+
+## Project Structure
+
+```text
+src/
+├── index.ts          # Startup, client events, graceful shutdown
+├── deploy.ts         # Standalone slash command deployment script
+├── deployer.ts       # Shared command registration logic
+├── config.ts         # Environment configuration and validation
+├── db.ts             # SQLite connection, Drizzle client, and migrator
+├── schema.ts         # Drizzle table definitions
+├── migrate.ts        # Standalone migration script
+├── import-json.ts    # Import legacy data/tickets.json into SQLite
+├── commands.ts       # /ticket slash command definition
+├── interactions.ts   # Command, button, and modal handlers
+├── service.ts        # Ticket business logic (open, claim, close, permissions)
+├── store.ts          # Drizzle-backed ticket store
+├── transcript.ts     # Message fetching, HTML rendering, file naming
+├── ui.ts             # Embeds, buttons, and modals
+├── permissions.ts    # Admin/staff checks
+├── channels.ts       # Channel type guards and lookups
+├── utils.ts          # Slugs, ticket numbers, text truncation
+├── constants.ts      # Custom IDs, colours, limits
+├── errors.ts         # User-facing error type
+├── types.ts          # Shared data types
+└── ...
+drizzle/              # Generated SQL migrations and Drizzle metadata
+tests/                # Unit tests (node:test via tsx, stores use SQLite)
+```
+
+## Scripts
+
+| Script | Purpose |
+| --- | --- |
+| `npm run dev` | Run from TypeScript with auto-reload |
+| `npm run build` | Compile to `dist/` |
+| `npm start` | Run the compiled bot |
+| `npm run deploy` | Register `/ticket` using `tsx` |
+| `npm run deploy:dist` | Register `/ticket` using compiled output |
+| `npm run typecheck` | Type-check without emitting |
+| `npm test` | Run the unit test suite |
+| `npm run db:generate` | Generate a new SQL migration from `src/schema.ts` |
+| `npm run db:migrate` | Apply pending migrations to `DATABASE_PATH` |
+| `npm run db:import-json` | Import legacy `data/tickets.json` into SQLite |
+
+## Troubleshooting
+
+| Problem | Things to check |
+| --- | --- |
+| `/ticket` does not appear | Set `GUILD_ID` for instant guild registration, make sure the invite included the `applications.commands` scope, and check startup logs for deployment errors. Global commands can take up to an hour. |
+| The bot cannot create ticket channels | Ensure its role has **Manage Channels** and **Manage Roles**, and that it can view the configured category and channel. |
+| The ticket channel is not deleted after closing | The bot needs **Manage Channels** in that channel. If it is missing, the ticket is still closed and the channel is left in place. |
+| Transcripts are not posted to the log channel | Confirm `log_channel` is set with `/ticket config`, the channel still exists, and the bot can **View Channels**, **Send Messages**, **Embed Links**, and **Attach Files** there. Local copies remain in `data/transcripts/`. |
+| A member cannot open another ticket | They may already have an open ticket (linked in the error message), or `max_open` may be reached. Close existing tickets or raise `max_open` with `/ticket config`. |
+| Startup fails with a database error | Make sure the directory for `DATABASE_PATH` is writable and the database file is not corrupt. Run `npm run db:migrate` to see migration errors directly. |
+| Invalid token on startup | Copy the current bot token from the Developer Portal into `.env`, then restart. |

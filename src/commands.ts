@@ -1,0 +1,154 @@
+import {
+  ApplicationIntegrationType,
+  ChannelType,
+  InteractionContextType,
+  SlashCommandBuilder,
+} from "discord.js";
+import { Limits } from "./constants.js";
+
+export const ticketCommand = new SlashCommandBuilder()
+  .setName("ticket")
+  .setDescription("Open, manage, and configure support tickets")
+  .setContexts(InteractionContextType.Guild)
+  .setIntegrationTypes(ApplicationIntegrationType.GuildInstall)
+  .addSubcommand((subcommand) =>
+    subcommand
+      .setName("open")
+      .setDescription("Open a ticket on behalf of another member (staff only)")
+      .addUserOption((option) =>
+        option
+          .setName("user")
+          .setDescription("Member who will own the ticket")
+          .setRequired(true),
+      )
+      .addStringOption((option) =>
+        option
+          .setName("subject")
+          .setDescription("Ticket subject")
+          .setMinLength(1)
+          .setMaxLength(Limits.Subject)
+          .setRequired(true),
+      )
+      .addStringOption((option) =>
+        option
+          .setName("details")
+          .setDescription("Optional details for the ticket")
+          .setMaxLength(Limits.Details)
+          .setRequired(false),
+      ),
+  )
+  .addSubcommand((subcommand) =>
+    subcommand
+      .setName("panel")
+      .setDescription("Post the ticket panel so members can open tickets")
+      .addChannelOption((option) =>
+        option
+          .setName("channel")
+          .setDescription("Where to post the panel (defaults to the current channel)")
+          .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+          .setRequired(false),
+      )
+      .addStringOption((option) =>
+        option
+          .setName("title")
+          .setDescription("Custom embed title")
+          .setMaxLength(256)
+          .setRequired(false),
+      )
+      .addStringOption((option) =>
+        option
+          .setName("description")
+          .setDescription("Custom embed description")
+          .setMaxLength(2000)
+          .setRequired(false),
+      ),
+  )
+  .addSubcommand((subcommand) =>
+    subcommand
+      .setName("config")
+      .setDescription("Configure staff roles, category, logs, and ticket limits")
+      .addRoleOption((option) =>
+        option.setName("staff_role").setDescription("Role that can view and manage tickets").setRequired(true),
+      )
+      .addChannelOption((option) =>
+        option
+          .setName("category")
+          .setDescription("Category where new ticket channels are created")
+          .addChannelTypes(ChannelType.GuildCategory)
+          .setRequired(false),
+      )
+      .addChannelOption((option) =>
+        option
+          .setName("log_channel")
+          .setDescription("Channel that receives transcripts and close logs")
+          .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+          .setRequired(false),
+      )
+      .addIntegerOption((option) =>
+        option
+          .setName("max_open")
+          .setDescription("How many tickets one member can have open at once (default 1)")
+          .setMinValue(1)
+          .setMaxValue(10)
+          .setRequired(false),
+      )
+      .addBooleanOption((option) =>
+        option
+          .setName("clear_category")
+          .setDescription("Create future tickets at the server root instead of a category")
+          .setRequired(false),
+      )
+      .addBooleanOption((option) =>
+        option
+          .setName("clear_log")
+          .setDescription("Stop posting closed ticket transcripts to a log channel")
+          .setRequired(false),
+      ),
+  )
+  .addSubcommand((subcommand) =>
+    subcommand
+      .setName("close")
+      .setDescription("Close the current ticket and save a transcript")
+      .addStringOption((option) =>
+        option
+          .setName("reason")
+          .setDescription("Reason shown in the transcript and log")
+          .setMaxLength(Limits.CloseReason)
+          .setRequired(false),
+      ),
+  )
+  .addSubcommand((subcommand) =>
+    subcommand.setName("claim").setDescription("Claim or unclaim the current ticket"),
+  )
+  .addSubcommand((subcommand) =>
+    subcommand
+      .setName("add")
+      .setDescription("Give another member access to the current ticket")
+      .addUserOption((option) =>
+        option.setName("user").setDescription("Member to add").setRequired(true),
+      ),
+  )
+  .addSubcommand((subcommand) =>
+    subcommand
+      .setName("remove")
+      .setDescription("Remove an added member's access to the current ticket")
+      .addUserOption((option) =>
+        option.setName("user").setDescription("Member to remove").setRequired(true),
+      ),
+  )
+  .addSubcommand((subcommand) =>
+    subcommand
+      .setName("rename")
+      .setDescription("Rename the current ticket channel")
+      .addStringOption((option) =>
+        option
+          .setName("name")
+          .setDescription("New channel name, e.g. billing-issue")
+          .setMinLength(1)
+          .setMaxLength(90)
+          .setRequired(true),
+      ),
+  )
+  .addSubcommand((subcommand) =>
+    subcommand.setName("stats").setDescription("Show ticket statistics for this server"),
+  );
