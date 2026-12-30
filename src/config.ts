@@ -11,7 +11,6 @@ export interface AppConfig {
   autoDeployCommands: boolean;
   webhookHost: string;
   webhookPort: number;
-  webhookSecret: string | null;
   webhookOwnerId: string | null;
 }
 
@@ -61,7 +60,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     autoDeployCommands: parseBoolean(env["AUTO_DEPLOY_COMMANDS"], true),
     webhookHost: env["WEBHOOK_HOST"]?.trim() || "0.0.0.0",
     webhookPort: parsePort(env["WEBHOOK_PORT"], DEFAULT_WEBHOOK_PORT),
-    webhookSecret: env["WEBHOOK_SECRET"]?.trim() || null,
     webhookOwnerId,
   };
 }

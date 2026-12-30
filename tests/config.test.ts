@@ -21,7 +21,6 @@ test("loadConfig applies defaults for optional settings", () => {
   assert.equal(config.autoDeployCommands, true);
   assert.equal(config.webhookHost, "0.0.0.0");
   assert.equal(config.webhookPort, 3001);
-  assert.equal(config.webhookSecret, null);
   assert.equal(config.webhookOwnerId, null);
 });
 
@@ -34,7 +33,6 @@ test("loadConfig reads explicit optional settings", () => {
     AUTO_DEPLOY_COMMANDS: "false",
     WEBHOOK_HOST: "127.0.0.1",
     WEBHOOK_PORT: "4567",
-    WEBHOOK_SECRET: "secret",
     WEBHOOK_OWNER_ID: "345678901234567890",
   });
 
@@ -44,7 +42,6 @@ test("loadConfig reads explicit optional settings", () => {
   assert.equal(config.autoDeployCommands, false);
   assert.equal(config.webhookHost, "127.0.0.1");
   assert.equal(config.webhookPort, 4567);
-  assert.equal(config.webhookSecret, "secret");
   assert.equal(config.webhookOwnerId, "345678901234567890");
 });
 

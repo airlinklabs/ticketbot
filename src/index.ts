@@ -115,17 +115,12 @@ async function main(): Promise<void> {
 
   try {
     await client.login(config.token);
-    if (config.webhookSecret) {
-      webhookServer = await startTicketWebhookServer(client, service, {
-        host: config.webhookHost,
-        port: config.webhookPort,
-        secret: config.webhookSecret,
-        defaultGuildId: config.guildId,
-        defaultUserId: config.webhookOwnerId,
-      });
-    } else {
-      console.log("[startup] Webhook receiver is disabled; set WEBHOOK_SECRET to enable it.");
-    }
+    webhookServer = await startTicketWebhookServer(client, service, {
+      host: config.webhookHost,
+      port: config.webhookPort,
+      defaultGuildId: config.guildId,
+      defaultUserId: config.webhookOwnerId,
+    });
   } catch (error) {
     await client.destroy();
     await database.close().catch(() => undefined);

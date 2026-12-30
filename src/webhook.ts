@@ -1,4 +1,3 @@
-import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { DiscordAPIError, type Client } from "discord.js";
 import { Limits, WEBHOOK_PATH } from "./constants.js";
@@ -21,7 +20,6 @@ export interface TicketWebhookEvent {
 export interface WebhookServerOptions {
   host: string;
   port: number;
-  secret: string;
   /** Guild used when the payload does not identify one (for example scan findings). */
   defaultGuildId?: string | null;
   /** Member used as the ticket owner when the payload does not identify one. Defaults to the guild owner. */
@@ -185,29 +183,6 @@ function writeJson(response: ServerResponse, status: number, body: Record<string
   response.end(JSON.stringify(body));
 }
 
-function describeAuthorizationFailure(request: IncomingMessage, secret: string): string | null {
-  const authorization = request.headers.authorization;
-  if (typeof authorization !== "string" || authorization.trim().length === 0) {
-    return "missing Authorization header";
-  }
-
-  const match = /^Bearer\s+(.+)$/i.exec(authorization.trim());
-  if (!match) {
-    return 'expected "Authorization: Bearer <secret>"';
-  }
-
-  const token = (match[1] ?? "").trim();
-  const supplied = Buffer.from(token);
-  const expected = Buffer.from(secret);
-  if (supplied.length !== expected.length) {
-    return `token length mismatch (received ${supplied.length}, expected ${expected.length})`;
-  }
-  if (!timingSafeEqual(supplied, expected)) {
-    return "token does not match WEBHOOK_SECRET";
-  }
-  return null;
-}
-
 async function readJsonBody(request: IncomingMessage): Promise<unknown> {
   const contentLength = Number(request.headers["content-length"]);
   if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
@@ -252,12 +227,6 @@ export function startTicketWebhookServer(
       if (request.method !== "POST") {
         response.setHeader("allow", "POST");
         writeJson(response, 405, { error: "Method not allowed." });
-        return;
-      }
-      const authorizationFailure = describeAuthorizationFailure(request, options.secret);
-      if (authorizationFailure) {
-        console.warn(`[webhook] Rejected unauthorized request: ${authorizationFailure}.`);
-        writeJson(response, 401, { error: "Unauthorized." });
         return;
       }
       const contentType = request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();

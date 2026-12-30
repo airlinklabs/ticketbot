@@ -59,8 +59,7 @@ test("test webhook endpoint uses localhost for wildcard bind addresses", () => {
 });
 
 test("test webhook argument parser supports notification options and dry runs", () => {
-  const request = parseTestWebhookArgs(
-    [
+  const request = parseTestWebhookArgs([
       "--title",
       "Custom title",
       "--details",
@@ -82,12 +81,9 @@ test("test webhook argument parser supports notification options and dry runs", 
       "--endpoint",
       "http://localhost:3001/webhooks/tickets",
       "--dry-run",
-    ],
-    { WEBHOOK_SECRET: "test-secret" },
-  );
+  ]);
 
   assert.equal(request.dryRun, true);
-  assert.equal(request.secret, "test-secret");
   assert.equal(request.endpoint, "http://localhost:3001/webhooks/tickets");
   assert.deepEqual(request.payload, {
     kind: "scan.finding",
@@ -101,15 +97,11 @@ test("test webhook argument parser supports notification options and dry runs", 
     externalId: "test-run-1",
   });
 
-  assert.throws(() => parseTestWebhookArgs([], {}), /WEBHOOK_SECRET is missing/);
   assert.throws(
-    () => parseTestWebhookArgs(["--count", "nope"], { WEBHOOK_SECRET: "test-secret" }),
+    () => parseTestWebhookArgs(["--count", "nope"]),
     /--count must be a non-negative integer/,
   );
-  assert.throws(
-    () => parseTestWebhookArgs(["--unknown"], { WEBHOOK_SECRET: "test-secret" }),
-    /Unknown option/,
-  );
+  assert.throws(() => parseTestWebhookArgs(["--unknown"]), /Unknown option/);
 });
 
 test("test webhook sender posts an authenticated JSON notification", async (t) => {
@@ -154,7 +146,6 @@ test("test webhook sender posts an authenticated JSON notification", async (t) =
   const request = parseTestWebhookArgs(
     ["--server", "Demo", "--external-id", "test-send"],
     {
-      WEBHOOK_SECRET: "test-secret",
       WEBHOOK_HOST: "127.0.0.1",
       WEBHOOK_PORT: String(address.port),
     },
@@ -163,7 +154,7 @@ test("test webhook sender posts an authenticated JSON notification", async (t) =
   const result = await sendTestWebhookNotification(request);
   assert.equal(result.ok, true);
   assert.equal(result.status, 201);
-  assert.equal(capturedAuthorization, "Bearer test-secret");
+  assert.equal(capturedAuthorization, undefined);
   assert.equal(capturedContentType, "application/json");
   assert.deepEqual(JSON.parse(capturedBody), request.payload);
   assert.equal(

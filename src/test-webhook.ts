@@ -30,7 +30,6 @@ export interface TestScanFindingPayload {
 
 export interface TestWebhookRequest {
   endpoint: string;
-  secret: string;
   payload: TestScanFindingPayload;
   dryRun: boolean;
 }
@@ -167,16 +166,8 @@ export function parseTestWebhookArgs(
     }
   }
 
-  const secret = env["WEBHOOK_SECRET"]?.trim();
-  if (!secret) {
-    throw new Error(
-      "WEBHOOK_SECRET is missing. Set it in .env to the same value the bot uses.",
-    );
-  }
-
   return {
     endpoint: resolveTestWebhookEndpoint(env, endpointOverride),
-    secret,
     payload: buildTestScanFinding(options),
     dryRun,
   };
@@ -188,7 +179,6 @@ export async function sendTestWebhookNotification(
   const response = await fetch(request.endpoint, {
     method: "POST",
     headers: {
-      authorization: `Bearer ${request.secret}`,
       "content-type": "application/json",
     },
     body: JSON.stringify(request.payload),
@@ -214,7 +204,7 @@ export async function sendTestWebhookNotification(
 export const TEST_WEBHOOK_USAGE = `Usage: npm run webhook-test -- [options]
 
 Sends a radar-format scan.finding notification to the running bot's webhook
-receiver. Reads WEBHOOK_SECRET, WEBHOOK_HOST, and WEBHOOK_PORT from .env.
+receiver. Reads WEBHOOK_HOST and WEBHOOK_PORT from .env.
 
 Options:
   --title <text>        Finding title (default: "Test finding on <server>")

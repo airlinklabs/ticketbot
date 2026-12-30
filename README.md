@@ -80,7 +80,6 @@ Edit `.env`:
 | `GUILD_ID` | No | — | Register `/ticket` in this server instantly. Leave empty for global commands, which can take up to an hour to appear. |
 | `DATA_DIR` | No | `./data` | Directory for local transcript backups |
 | `AUTO_DEPLOY_COMMANDS` | No | `true` | Register `/ticket` automatically on startup |
-| `WEBHOOK_SECRET` | No | — | Bearer token for the incoming ticket webhook. The receiver is disabled when unset. |
 | `WEBHOOK_HOST` | No | `0.0.0.0` | Host address for the webhook HTTP server |
 | `WEBHOOK_PORT` | No | `3001` | Port for the webhook HTTP server |
 | `WEBHOOK_OWNER_ID` | No | — | Discord user ID used as the ticket owner for webhook payloads without a `userId` (such as scan findings). Defaults to the server owner. |
@@ -121,12 +120,12 @@ npm start
 ```
 
 On startup the bot logs in and registers `/ticket` (unless automatic deployment is disabled).
-When `WEBHOOK_SECRET` is set, it also starts an authenticated HTTP receiver at `POST /webhooks/tickets`.
-For public deployments, put the receiver behind HTTPS or a trusted TLS-terminating proxy.
+It also starts an HTTP receiver at `POST /webhooks/tickets`.
+The receiver has no built-in authentication, so restrict access with your host's firewall, private network, or reverse proxy if it is publicly reachable. Use HTTPS when sending notifications over the internet.
 
 ### Creating tickets from external events
 
-When `WEBHOOK_SECRET` is set, `POST /webhooks/tickets` accepts two JSON formats and creates a private ticket for each request. Webhook-created tickets bypass the per-member open-ticket limit. Authenticate with `Authorization: Bearer YOUR_WEBHOOK_SECRET`.
+`POST /webhooks/tickets` accepts two JSON formats and creates a private ticket for each request. Webhook-created tickets bypass the per-member open-ticket limit. No authentication header is required.
 
 #### Scan finding notifications (radar)
 
@@ -134,7 +133,6 @@ The receiver accepts finding notifications directly:
 
 ```bash
 curl -X POST http://localhost:3001/webhooks/tickets \
-  -H "Authorization: Bearer YOUR_WEBHOOK_SECRET" \
   -H "Content-Type: application/json" \
   -d '{
     "kind": "scan.finding",
@@ -154,13 +152,13 @@ This creates a ticket whose subject comes from `title` and whose details include
 
 #### Triggering a test notification
 
-With the bot running and `WEBHOOK_SECRET` configured, send a test `scan.finding` notification in the same format:
+With the bot running, send a test `scan.finding` notification in the same format:
 
 ```bash
 npm run webhook-test
 ```
 
-The script reads `WEBHOOK_SECRET`, `WEBHOOK_HOST`, and `WEBHOOK_PORT` from `.env` and posts to `/webhooks/tickets`, then prints the created ticket or the error response. Options:
+The script reads `WEBHOOK_HOST` and `WEBHOOK_PORT` from `.env` and posts to `/webhooks/tickets`, then prints the created ticket or the error response. Options:
 
 ```bash
 # Customize the finding fields
@@ -184,7 +182,6 @@ You can also send a Discord server ID, member ID, and subject directly. The opti
 
 ```bash
 curl -X POST http://localhost:3001/webhooks/tickets \
-  -H "Authorization: Bearer YOUR_WEBHOOK_SECRET" \
   -H "Content-Type: application/json" \
   -d '{
     "guildId": "123456789012345678",
@@ -345,5 +342,4 @@ tests/                # Unit tests (node:test via tsx, stores use SQLite)
 | Transcripts are not posted to the log channel | Confirm `log_channel` is set with `/ticket config`, the channel still exists, and the bot can **View Channels**, **Send Messages**, **Embed Links**, and **Attach Files** there. Local copies remain in `data/transcripts/`. |
 | A member cannot open another ticket | They may already have an open ticket (linked in the error message), or `max_open` may be reached. Close existing tickets or raise `max_open` with `/ticket config`. |
 | Startup fails with a database error | Make sure the directory for `DATABASE_PATH` is writable and the database file is not corrupt. Run `npm run db-migrate` to see migration errors directly. |
-| Webhook returns `401 Unauthorized` | Make sure `WEBHOOK_SECRET` on the bot host matches the sender exactly (no surrounding quotes), the sender uses `Authorization: Bearer <secret>`, and any reverse proxy forwards the `Authorization` header. Bot logs show whether the header was missing, malformed, the wrong length, or did not match. |
 | Invalid token on startup | Copy the current bot token from the Developer Portal into `.env`, then restart. |

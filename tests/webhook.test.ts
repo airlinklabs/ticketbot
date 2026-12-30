@@ -154,14 +154,12 @@ test("webhook receiver creates a ticket from a scan.finding payload", async () =
   const receiver = await startTicketWebhookServer(fakeClient, fakeService, {
     host: "127.0.0.1",
     port: 0,
-    secret: "test-secret",
   });
 
   try {
     const response = await fetch(`http://127.0.0.1:${receiver.port}/webhooks/tickets`, {
       method: "POST",
       headers: {
-        authorization: "Bearer test-secret",
         "content-type": "application/json",
       },
       body: JSON.stringify(scanFindingPayload),
@@ -180,50 +178,4 @@ test("webhook receiver creates a ticket from a scan.finding payload", async () =
   }
 });
 
-test("webhook receiver requires the bearer secret", async () => {
-  const client = new Client({ intents: [] });
-  const service = new TicketService({} as unknown as TicketStore, "/tmp");
-  const receiver = await startTicketWebhookServer(client, service, {
-    host: "127.0.0.1",
-    port: 0,
-    secret: "test-secret",
-  });
 
-  try {
-    const response = await fetch(`http://127.0.0.1:${receiver.port}/webhooks/tickets`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({}),
-    });
-    assert.equal(response.status, 401);
-  } finally {
-    await receiver.close();
-    client.destroy();
-  }
-});
-
-test("webhook receiver accepts a case-insensitive bearer scheme", async () => {
-  const client = new Client({ intents: [] });
-  const service = new TicketService({} as unknown as TicketStore, "/tmp");
-  const receiver = await startTicketWebhookServer(client, service, {
-    host: "127.0.0.1",
-    port: 0,
-    secret: "test-secret",
-  });
-
-  try {
-    const response = await fetch(`http://127.0.0.1:${receiver.port}/webhooks/tickets`, {
-      method: "POST",
-      headers: {
-        authorization: "bearer test-secret",
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({}),
-    });
-    // Auth passed; the missing guildId is rejected by payload validation.
-    assert.equal(response.status, 400);
-  } finally {
-    await receiver.close();
-    client.destroy();
-  }
-});
