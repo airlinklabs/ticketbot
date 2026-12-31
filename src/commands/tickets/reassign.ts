@@ -5,16 +5,17 @@
  * correct the owner on an existing ticket.
  */
 import {
-  type ChatInputCommandInteraction,
   SlashCommandSubcommandBuilder,
 } from "discord.js";
-import { fetchActor, type BotContext } from "../../context.js";
+import { defineSubcommand } from "../types.js";
+import { fetchActor } from "../../context.js";
 import { UserError } from "../../errors.js";
 import { formatTicketNumber } from "../../utils.js";
 
-/** Builds the `/ticket reassign` subcommand definition. */
-export function reassignSubcommand(): SlashCommandSubcommandBuilder {
-  return new SlashCommandSubcommandBuilder()
+/** `/ticket reassign` subcommand definition and handler. */
+export const subcommand = defineSubcommand({
+  order: 80,
+  data: new SlashCommandSubcommandBuilder()
     .setName("reassign")
     .setDescription("Transfer ownership of the current ticket to another member")
     .addUserOption((option) =>
@@ -22,40 +23,35 @@ export function reassignSubcommand(): SlashCommandSubcommandBuilder {
         .setName("user")
         .setDescription("Member who should own this ticket")
         .setRequired(true),
+    ),
+  async execute(interaction, context) {
+    const { guild } = interaction;
+
+    // Staff-only: lookup the acting member and resolve the new owner.
+    const actor = await fetchActor(guild, interaction.user.id);
+    const targetUser = interaction.options.getUser("user", true);
+    if (targetUser.bot) {
+      throw new UserError("Tickets cannot be assigned to bots.");
+    }
+    const target = await guild.members.fetch(targetUser.id).catch(() => null);
+    if (!target) {
+      throw new UserError("I couldn't find that member in this server.");
+    }
+
+    const { ticket, previousOwnerId } = await context.service.reassignTicket(
+      guild,
+      interaction.channelId,
+      actor,
+      target,
     );
-}
 
-/** Handles `/ticket reassign`: updates ownership, channel access, and embed. */
-export async function handleReassignCommand(
-  interaction: ChatInputCommandInteraction<"cached">,
-  context: BotContext,
-): Promise<void> {
-  const { guild } = interaction;
+    // Refresh the control message so the new owner/on-behalf fields are shown.
+    await context.service.refreshTicketMessage(guild, ticket);
 
-  // Staff-only: lookup the acting member and resolve the new owner.
-  const actor = await fetchActor(guild, interaction.user.id);
-  const targetUser = interaction.options.getUser("user", true);
-  if (targetUser.bot) {
-    throw new UserError("Tickets cannot be assigned to bots.");
-  }
-  const target = await guild.members.fetch(targetUser.id).catch(() => null);
-  if (!target) {
-    throw new UserError("I couldn't find that member in this server.");
-  }
-
-  const { ticket, previousOwnerId } = await context.service.reassignTicket(
-    guild,
-    interaction.channelId,
-    actor,
-    target,
-  );
-
-  // Refresh the control message so the new owner/on-behalf fields are shown.
-  await context.service.refreshTicketMessage(guild, ticket);
-
-  await interaction.reply({
-    content: `Ticket #${formatTicketNumber(ticket.number)} reassigned from <@${previousOwnerId}> to ${target}.`,
-    // Ping only the new owner; avoids accidentally notifying everyone else.
-    allowedMentions: { users: [target.id] },
-  });
-}
+    await interaction.reply({
+      content: `Ticket #${formatTicketNumber(ticket.number)} reassigned from <@${previousOwnerId}> to ${target}.`,
+      // Ping only the new owner; avoids accidentally notifying everyone else.
+      allowedMentions: { users: [target.id] },
+    });
+  },
+});

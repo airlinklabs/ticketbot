@@ -12,11 +12,14 @@ import path from "node:path";
 import { test } from "node:test";
 import {
   defineCommand,
+  defineSubcommand,
   findCommand,
   getCommands,
   handleSlashCommand,
   isBotCommand,
+  isBotSubcommand,
   loadCommandsFromDirectory,
+  loadSubcommandsFromDirectory,
 } from "../src/commands/index.js";
 import type { ChatInputCommandInteraction } from "discord.js";
 import type { BotContext } from "../src/context.js";
@@ -86,8 +89,60 @@ test("duplicate command names throw during discovery", async (t) => {
   );
 });
 
-// Export guard and identity helper keep custom command modules type-safe.
-test("isBotCommand validates shape and defineCommand returns the same object", () => {
+// Subcommands are discovered from named `subcommand` exports and sorted by order.
+test("subcommand modules are loaded, ordered, and ignored by top-level discovery", async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "free-hostbot-subcommands-"));
+  t.after(async () => {
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const fixtureSubcommand = (name: string, order?: number): string => `export const subcommand = {
+  ${order === undefined ? "" : `order: ${order},`}
+  data: { name: ${JSON.stringify(name)}, toJSON: () => ({ name: ${JSON.stringify(name)} }) },
+  async execute() {},
+};
+`;
+
+  await writeFile(path.join(directory, "late.mjs"), fixtureSubcommand("late", 20));
+  await writeFile(path.join(directory, "early.mjs"), fixtureSubcommand("early", 10));
+  await writeFile(path.join(directory, "unordered.mjs"), fixtureSubcommand("unordered"));
+  await writeFile(path.join(directory, "helper.mjs"), "export const helper = 42;\n");
+  await writeFile(
+    path.join(directory, "top-level.mjs"),
+    fixtureCommand("top-level"),
+  );
+
+  const subcommands = await loadSubcommandsFromDirectory(directory, ".mjs");
+  assert.deepEqual([...subcommands.keys()], ["early", "late", "unordered"]);
+
+  // A subcommand-only module must not be registered as a separate top-level command.
+  const topLevel = await loadCommandsFromDirectory(directory, ".mjs");
+  assert.deepEqual([...topLevel.keys()], ["top-level"]);
+});
+
+// Duplicate subcommand names fail loudly instead of overwriting one another.
+test("duplicate subcommand names throw during discovery", async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "free-hostbot-subcommands-"));
+  t.after(async () => {
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const duplicate = `export const subcommand = {
+  data: { name: "duplicate", toJSON: () => ({ name: "duplicate" }) },
+  async execute() {},
+};
+`;
+  await writeFile(path.join(directory, "first.mjs"), duplicate);
+  await writeFile(path.join(directory, "second.mjs"), duplicate);
+
+  await assert.rejects(
+    () => loadSubcommandsFromDirectory(directory, ".mjs"),
+    /Duplicate slash subcommand name "duplicate"/,
+  );
+});
+
+// Export guards and identity helpers keep custom command modules type-safe.
+test("isBotCommand/isBotSubcommand validate shapes and define helpers return them", () => {
   const command = defineCommand({
     data: { name: "example", toJSON: () => ({ name: "example" }) } as never,
     async execute() {},
@@ -95,4 +150,12 @@ test("isBotCommand validates shape and defineCommand returns the same object", (
   assert.equal(isBotCommand(command), true);
   assert.equal(isBotCommand({ data: { name: "missing-execute" } }), false);
   assert.equal(isBotCommand(null), false);
+
+  const subcommand = defineSubcommand({
+    data: { name: "example", toJSON: () => ({ name: "example" }) } as never,
+    async execute() {},
+  });
+  assert.equal(isBotSubcommand(subcommand), true);
+  assert.equal(isBotSubcommand({ data: { name: "missing-execute" } }), false);
+  assert.equal(isBotSubcommand(null), false);
 });

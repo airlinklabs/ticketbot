@@ -288,6 +288,27 @@ export default defineCommand({
 
 `defineCommand` is an optional identity helper that provides full type checking and autocomplete for `data` and `execute`. The second argument to `execute` is the shared `BotContext` with `store` and `service` for accessing ticket data. Custom commands are registered on startup alongside `/ticket`; after adding or changing one, run `npm run deploy` (or `npm run build && npm run deploy-dist`) to update Discord immediately without waiting for a bot restart. Duplicate command names fail loudly during discovery instead of overwriting one another, and the built-in `ticket` name is reserved.
 
+The built-in `/ticket` command uses the same module system for its subcommands. Every module under `src/commands/tickets/` that exports a subcommand as a named `subcommand` export (created with `defineSubcommand`) is automatically composed into `/ticket` and routed without editing a central switch statement. The optional `order` field controls the subcommand's position; modules without one are sorted by name after ordered subcommands, and duplicate subcommand names fail loudly. Subcommand modules must use the named `subcommand` export rather than a default export so they are not registered as separate top-level commands.
+
+```ts
+// src/commands/tickets/example.ts
+import { MessageFlags, SlashCommandSubcommandBuilder } from "discord.js";
+import { defineSubcommand } from "../types.js";
+
+export const subcommand = defineSubcommand({
+  order: 110,
+  data: new SlashCommandSubcommandBuilder()
+    .setName("example")
+    .setDescription("Example ticket subcommand"),
+  async execute(interaction, context) {
+    await interaction.reply({
+      content: "Example!",
+      flags: MessageFlags.Ephemeral,
+    });
+  },
+});
+```
+
 ## Behaviour Details
 
 ### Channel names

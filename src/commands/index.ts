@@ -7,18 +7,27 @@
  * as `default` or as a named `command` is loaded, validated, and registered
  * both globally and in the configured guild by the deployer.
  *
+ * Subcommand modules export a `BotSubcommand` as a named `subcommand` export
+ * and are composed into their parent command (for example every module in
+ * `src/commands/tickets/` becomes a `/ticket` subcommand).
+ *
  * Files without a command export (helpers, type modules, placeholders) are
- * ignored, so folders can contain supporting code too. Duplicate command names
- * fail loudly instead of silently overwriting one another.
+ * ignored, so folders can contain supporting code too. Duplicate command or
+ * subcommand names fail loudly instead of silently overwriting one another.
  */
 import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ChatInputCommandInteraction } from "discord.js";
 import type { BotContext } from "../context.js";
-import type { BotCommand } from "./types.js";
+import type { BotCommand, BotSubcommand } from "./types.js";
 
-export { defineCommand, type BotCommand } from "./types.js";
+export {
+  defineCommand,
+  defineSubcommand,
+  type BotCommand,
+  type BotSubcommand,
+} from "./types.js";
 
 /** Directory represented by this module (`src/commands` or `dist/commands`). */
 const commandsRoot = path.dirname(fileURLToPath(import.meta.url));
@@ -27,6 +36,16 @@ const moduleExtension = path.extname(fileURLToPath(import.meta.url)) === ".ts" ?
 
 /** Narrows an imported module export to a valid `BotCommand`. */
 export function isBotCommand(value: unknown): value is BotCommand {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as { data?: unknown; execute?: unknown };
+  if (typeof candidate.execute !== "function") return false;
+  if (typeof candidate.data !== "object" || candidate.data === null) return false;
+  const data = candidate.data as { name?: unknown; toJSON?: unknown };
+  return typeof data.name === "string" && typeof data.toJSON === "function";
+}
+
+/** Narrows an imported module export to a valid `BotSubcommand`. */
+export function isBotSubcommand(value: unknown): value is BotSubcommand {
   if (typeof value !== "object" || value === null) return false;
   const candidate = value as { data?: unknown; execute?: unknown };
   if (typeof candidate.execute !== "function") return false;
@@ -99,6 +118,68 @@ export async function loadCommandsFromDirectory(
   }
 
   return commands;
+}
+
+/**
+ * Imports every subcommand module in a directory and builds the ordered map
+ * consumed by its parent command. Modules without a named `subcommand` export
+ * (helpers, the parent command's own index module) are ignored.
+ */
+export interface LoadSubcommandsOptions {
+  /** Files to skip, typically the parent command's own index module. */
+  exclude?: readonly string[];
+}
+
+export async function loadSubcommandsFromDirectory(
+  directory: string,
+  extension: string = moduleExtension,
+  options: LoadSubcommandsOptions = {},
+): Promise<Map<string, BotSubcommand>> {
+  const excluded = new Set((options.exclude ?? []).map((file) => path.resolve(file)));
+  const files = (await findCommandFiles(directory, extension)).filter(
+    (file) => !excluded.has(path.resolve(file)),
+  );
+  const subcommands = new Map<string, BotSubcommand>();
+  const seen = new Set<string>();
+
+  for (const file of files) {
+    let loaded: Record<string, unknown>;
+    try {
+      loaded = (await import(pathToFileURL(file).href)) as Record<string, unknown>;
+    } catch (error) {
+      const relativePath = path.relative(directory, file);
+      throw new Error(`Failed to load subcommand module ${relativePath}.`, { cause: error });
+    }
+
+    const candidate = loaded["subcommand"];
+    if (candidate === undefined) continue;
+    if (!isBotSubcommand(candidate)) {
+      const relativePath = path.relative(directory, file);
+      console.warn(
+        `[commands] Ignoring ${relativePath}: subcommand export must contain { data, execute }.`,
+      );
+      continue;
+    }
+
+    const name = candidate.data.name;
+    if (seen.has(name)) {
+      throw new Error(
+        `Duplicate slash subcommand name "${name}" in ${path.relative(directory, file)}.`,
+      );
+    }
+    seen.add(name);
+    subcommands.set(name, candidate);
+  }
+
+  const ordered = [...subcommands.values()].sort((a, b) => {
+    if (a.order !== undefined || b.order !== undefined) {
+      const aOrder = a.order ?? Number.MAX_SAFE_INTEGER;
+      const bOrder = b.order ?? Number.MAX_SAFE_INTEGER;
+      if (aOrder !== bOrder) return aOrder - bOrder;
+    }
+    return a.data.name.localeCompare(b.data.name);
+  });
+  return new Map(ordered.map((subcommand) => [subcommand.data.name, subcommand]));
 }
 
 /** Imports every command module under `src/commands/` and builds the registry. */
