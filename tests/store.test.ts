@@ -90,7 +90,7 @@ test("store data survives closing and reopening the SQLite file", async (t) => {
     const store = new TicketStore(firstConnection.db);
     await store.setGuildConfig("guild-1", config);
     await store.addTicket(first);
-    assert.equal(await store.allocateTicketNumber("guild-1"), 1);
+    assert.equal(await store.allocateTicketNumber("guild-1"), 2);
   } finally {
     await firstConnection.close();
   }
@@ -100,7 +100,7 @@ test("store data survives closing and reopening the SQLite file", async (t) => {
     const store = new TicketStore(secondConnection.db);
     assert.deepEqual(await store.getGuildConfig("guild-1"), config);
     assert.deepEqual(await store.getTicketByChannel("channel-1"), first);
-    assert.equal(await store.allocateTicketNumber("guild-1"), 2);
+    assert.equal(await store.allocateTicketNumber("guild-1"), 3);
   } finally {
     await secondConnection.close();
     await rm(directory, { recursive: true, force: true });
@@ -219,6 +219,30 @@ test("store allocates sequential ticket numbers", async (t) => {
     numbers.sort((a, b) => a - b),
     Array.from({ length: 20 }, (_, index) => index + 1),
   );
+});
+
+// A stale/reset counter must never hand out a number already used by a ticket.
+test("store repairs stale counters and avoids existing ticket numbers", async (t) => {
+  const { store } = await withStore(t);
+
+  await store.addTicket(makeTicket({ id: "guild-1-3", channelId: "channel-3", number: 3 }));
+  await store.raiseTicketCounter("guild-1", 1);
+  assert.equal(await store.allocateTicketNumber("guild-1"), 4);
+  assert.equal(await store.allocateTicketNumber("guild-1"), 5);
+
+  // Raising with a lower value must not move the counter backwards.
+  await store.raiseTicketCounter("guild-1", 2);
+  assert.equal(await store.allocateTicketNumber("guild-1"), 6);
+
+  // Even if a ticket exists beyond the stored counter, use max(ticket) + 1.
+  await store.addTicket(makeTicket({ id: "guild-1-10", channelId: "channel-10", number: 10 }));
+  assert.equal(await store.allocateTicketNumber("guild-1"), 11);
+
+  // Missing counter rows are seeded above the highest existing ticket too.
+  await store.addTicket(
+    makeTicket({ id: "guild-2-7", guildId: "guild-2", channelId: "channel-7", number: 7 }),
+  );
+  assert.equal(await store.allocateTicketNumber("guild-2"), 8);
 });
 
 // Ticket type and JSON metadata must round-trip through SQLite.

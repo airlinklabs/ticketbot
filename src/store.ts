@@ -152,6 +152,16 @@ export class TicketStore {
     return row ? toTicket(row) : undefined;
   }
 
+  /** Looks up a ticket (open or closed) by its application id. */
+  async getTicketById(ticketId: string): Promise<Ticket | undefined> {
+    const row = this.db
+      .select()
+      .from(tickets)
+      .where(eq(tickets.id, ticketId))
+      .get();
+    return row ? toTicket(row) : undefined;
+  }
+
   /** Looks up only an open ticket for a channel; closed tickets are ignored. */
   async getActiveTicketByChannel(channelId: string): Promise<Ticket | undefined> {
     const row = this.db
@@ -248,23 +258,51 @@ export class TicketStore {
 
   /**
    * Atomically reserves and returns the next sequential ticket number for a
-   * server. The upsert increments the counter in a single SQL statement, so
-   * concurrent opens cannot hand out the same number.
+   * server. The transaction inspects both the stored counter and the highest
+   * existing ticket number so a stale or reset counter (for example from a
+   * re-run legacy import) can never hand out a number that collides with an
+   * existing ticket.
    */
   async allocateTicketNumber(guildId: string): Promise<number> {
-    const row = this.db
-      .insert(guildCounters)
-      .values({ guildId, value: 1 })
-      .onConflictDoUpdate({
-        target: guildCounters.guildId,
-        set: { value: sql`${guildCounters.value} + 1` },
-      })
-      .returning({ value: guildCounters.value })
-      .get();
+    const row = this.db.transaction((tx) => {
+      const maxTicket = tx
+        .select({ value: sql<number>`coalesce(max(${tickets.number}), 0)` })
+        .from(tickets)
+        .where(eq(tickets.guildId, guildId))
+        .get();
+      const highestExisting = maxTicket?.value ?? 0;
+      return tx
+        .insert(guildCounters)
+        .values({ guildId, value: highestExisting + 1 })
+        .onConflictDoUpdate({
+          target: guildCounters.guildId,
+          set: {
+            value: sql`max(${guildCounters.value}, ${highestExisting}) + 1`,
+          },
+        })
+        .returning({ value: guildCounters.value })
+        .get();
+    });
     if (!row) {
       throw new Error(`Failed to allocate a ticket number for guild ${guildId}.`);
     }
     return row.value;
+  }
+
+  /**
+   * Raises a guild's ticket-number counter to at least `minimumValue` without
+   * ever lowering an existing value. Used by the legacy JSON importer so
+   * re-running it cannot reset numbering backwards.
+   */
+  async raiseTicketCounter(guildId: string, minimumValue: number): Promise<void> {
+    this.db
+      .insert(guildCounters)
+      .values({ guildId, value: minimumValue })
+      .onConflictDoUpdate({
+        target: guildCounters.guildId,
+        set: { value: sql`max(${guildCounters.value}, ${minimumValue})` },
+      })
+      .run();
   }
 
   /**

@@ -1,23 +1,16 @@
 /**
- * Legacy data importer (`npm run import-json`).
+ * Legacy data importer CLI (`npm run import-json`).
  *
- * Reads the old JSON store format (`data/tickets.json`) and upserts guild
- * configs, tickets, and ticket-number counters into the SQLite database.
- * Existing rows with matching primary keys are updated, making the import
- * idempotent so it can be re-run safely while validating a migration.
+ * Reads the old JSON store format (`data/tickets.json`) and inserts any missing
+ * guild configs, tickets, and ticket-number counters into SQLite. Existing
+ * rows are never overwritten and counters are only raised, so running this on
+ * every startup is safe and cannot reset newer database state.
  */
 import "dotenv/config";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { createDatabase, runMigrations } from "./db.js";
-import { guildCounters } from "./schema.js";
-import { TicketStore } from "./store.js";
-import type { GuildConfig, Ticket } from "./types.js";
-
-/** Narrows an unknown JSON value to a plain object (not null or an array). */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+import { importLegacyData, parseLegacyData } from "./import-legacy.js";
 
 async function main(): Promise<void> {
   // Same default database path as the bot/config loader.
@@ -32,67 +25,15 @@ async function main(): Promise<void> {
   // so malformed input fails without partially importing records.
   const raw = await readFile(sourcePath, "utf8");
   const parsed: unknown = JSON.parse(raw);
-  if (!isRecord(parsed)) {
-    throw new Error(`${sourcePath} does not contain a JSON object.`);
-  }
-  if (parsed["version"] !== 1) {
-    throw new Error(`Unsupported ticket data version in ${sourcePath}: ${String(parsed["version"])}`);
-  }
-  if (
-    !isRecord(parsed["guilds"]) ||
-    !Array.isArray(parsed["tickets"]) ||
-    !isRecord(parsed["counters"])
-  ) {
-    throw new Error(`${sourcePath} is missing required sections (guilds, tickets, or counters).`);
-  }
+  const legacy = parseLegacyData(parsed);
 
   const database = createDatabase(databasePath);
   try {
     // Ensure the target schema exists before importing.
     await runMigrations(database.db);
-    const store = new TicketStore(database.db);
-
-    // Import each guild's ticket configuration using the store's upsert path.
-    let guildCount = 0;
-    for (const [guildId, config] of Object.entries(parsed["guilds"])) {
-      if (!isRecord(config)) {
-        throw new Error(`Guild config for ${guildId} is not an object.`);
-      }
-      await store.setGuildConfig(guildId, config as unknown as GuildConfig);
-      guildCount += 1;
-    }
-
-    // Upsert ticket records; legacy fields missing in the JSON (source,
-    // externalId, openedById) are normalized by TicketStore.
-    let ticketCount = 0;
-    for (const ticket of parsed["tickets"]) {
-      if (!isRecord(ticket) || typeof ticket["id"] !== "string") {
-        throw new Error("One of the ticket records is malformed.");
-      }
-      await store.saveTicket(ticket as unknown as Ticket);
-      ticketCount += 1;
-    }
-
-    // Restore numbering counters so newly opened tickets continue after the
-    // highest number that existed in the JSON store.
-    let counterCount = 0;
-    for (const [guildId, value] of Object.entries(parsed["counters"])) {
-      if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
-        throw new Error(`Counter for ${guildId} is not a non-negative integer.`);
-      }
-      await database.db
-        .insert(guildCounters)
-        .values({ guildId, value })
-        .onConflictDoUpdate({
-          target: guildCounters.guildId,
-          set: { value },
-        })
-        .run();
-      counterCount += 1;
-    }
-
+    const counts = await importLegacyData(database.db, legacy);
     console.log(
-      `[db-import] Imported ${guildCount} guild config(s), ${ticketCount} ticket(s), and ${counterCount} counter(s) from ${sourcePath}.`,
+      `[db-import] Imported ${counts.guilds} guild config(s), ${counts.tickets} ticket(s), and ${counts.counters} counter(s) from ${sourcePath} (skipped ${counts.skippedGuilds} existing guild config(s) and ${counts.skippedTickets} existing ticket(s)).`,
     );
   } finally {
     // Always close the SQLite handle, including on validation/database errors.

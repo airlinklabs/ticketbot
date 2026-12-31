@@ -104,6 +104,8 @@ npm run import-json
 # npm run import-json -- ./path/to/tickets.json
 ```
 
+The import is safe to re-run: existing rows are left untouched, and ticket-number counters are only raised, never reset. This means it can run on every startup without overwriting newer ticket state or reusing an already-allocated ticket number.
+
 If you change `src/schema.ts`, generate a new SQL migration in `drizzle/` with `npm run db-generate`.
 
 ### 4. Run the bot
@@ -335,7 +337,8 @@ src/
 ├── db.ts             # SQLite connection, Drizzle client, and migrator
 ├── schema.ts         # Drizzle table definitions
 ├── migrate.ts        # Standalone migration script
-├── import-json.ts    # Import legacy data/tickets.json into SQLite
+├── import-json.ts    # CLI entry point for legacy JSON import
+├── import-legacy.ts  # Non-destructive legacy data import logic
 ├── test-webhook.ts   # Test notification payload builder and sender
 ├── test-webhook-cli.ts # CLI for sending test webhook notifications
 ├── commands/

@@ -309,9 +309,13 @@ export class TicketService {
 
       // Persist before sending the intro message so the channel is linked to a
       // stored ticket even if the process crashes right after channel creation.
-      await this.store.addTicket(ticket);
-
+      // Wrap both the insert and message send in the rollback path so a failed
+      // insert cannot leave an orphaned Discord channel behind either.
+      let stored = false;
       try {
+        await this.store.addTicket(ticket);
+        stored = true;
+
         // Webhook tickets ping only staff; Discord tickets also ping the owner.
         const introMessage = await channel.send({
           content: automated ? `<@&${config.staffRoleId}>` : `${member} <@&${config.staffRoleId}>`,
@@ -324,10 +328,12 @@ export class TicketService {
         ticket.messageId = introMessage.id;
         await this.store.saveTicket(ticket);
       } catch (error) {
-        // Roll back both the DB row and the freshly created channel.
-        await this.store.removeTicket(ticket.id).catch((removeError: unknown) => {
-          console.error("[ticket] Failed to roll back ticket record after a send failure:", removeError);
-        });
+        // Roll back the DB row (if it was inserted) and the freshly created channel.
+        if (stored) {
+          await this.store.removeTicket(ticket.id).catch((removeError: unknown) => {
+            console.error("[ticket] Failed to roll back ticket record after a creation failure:", removeError);
+          });
+        }
         await channel.delete("Rolling back failed ticket creation").catch((deleteError: unknown) => {
           console.error("[ticket] Failed to delete a ticket channel during rollback:", deleteError);
         });
