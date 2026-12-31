@@ -2,8 +2,9 @@
  * Standalone slash-command deployment entry point (`npm run deploy`).
  *
  * Boots a minimal Discord client, waits for the gateway to report ready, pushes
- * the `/ticket` command definition, and disconnects. Useful after changing
- * command options without restarting the ticket bot process itself.
+ * all discovered command definitions (`/ticket` plus custom command modules),
+ * and disconnects. Useful after changing command options without restarting
+ * the ticket bot process itself.
  */
 import { Client, Events, GatewayIntentBits } from "discord.js";
 import { loadConfig } from "./config.js";

@@ -14,7 +14,8 @@ Members open private tickets from a panel; staff claim, discuss, and close them.
 - **Close confirmation form** with an optional reason
 - **HTML transcripts** with escaped content, embeds, attachments, and message metadata
 - **Transcript log channel** delivery plus a local copy on the bot host as a fallback
-- **Slash commands** for configuration, claiming, closing, adding/removing members, renaming, and statistics
+- **Slash commands** for configuration, claiming, closing, adding/removing members, reassigning owners, renaming, and statistics
+- **Custom slash commands** auto-discovered from modules under `src/commands/`
 - **Per-user ticket limits**, sequential ticket numbers, and automatic cleanup of deleted channels
 - **SQLite persistence** through Drizzle ORM with automatic schema migrations
 - **No privileged intents** required
@@ -78,9 +79,9 @@ Edit `.env`:
 | --- | --- | --- | --- |
 | `DISCORD_TOKEN` | Yes | — | Bot token from the Developer Portal |
 | `DATABASE_PATH` | No | `./data/tickets.sqlite` | SQLite database file used by Drizzle ORM for tickets, configuration, and counters |
-| `GUILD_ID` | No | — | Register `/ticket` instantly in this server in addition to global registration. Leave empty to register globally only (which can take up to an hour to appear). |
+| `GUILD_ID` | No | — | Register commands instantly in this server in addition to global registration. Leave empty to register globally only (which can take up to an hour to appear). |
 | `DATA_DIR` | No | `./data` | Directory for local transcript backups |
-| `AUTO_DEPLOY_COMMANDS` | No | `true` | Clear existing slash commands and register `/ticket` in guild and global scopes on startup |
+| `AUTO_DEPLOY_COMMANDS` | No | `true` | Clear existing slash commands and register all commands (built-in and custom) in guild and global scopes on startup |
 | `WEBHOOK_HOST` | No | `0.0.0.0` | Host address for the webhook HTTP server |
 | `WEBHOOK_PORT` | No | `3001` | Port for the webhook HTTP server |
 | `WEBHOOK_OWNER_ID` | No | — | Discord user ID used as the ticket owner for webhook payloads without a `userId` (such as scan findings). Defaults to the server owner. |
@@ -120,7 +121,7 @@ npm run build
 npm start
 ```
 
-On startup the bot logs in, clears existing global and guild slash commands, and registers `/ticket` both globally and instantly in `GUILD_ID` when set (unless automatic deployment is disabled).
+On startup the bot logs in, clears existing global and guild slash commands, and registers `/ticket` plus any custom commands both globally and instantly in `GUILD_ID` when set (unless automatic deployment is disabled).
 It also starts an HTTP receiver at `POST /webhooks/tickets`.
 The receiver has no built-in authentication, so restrict access with your host's firewall, private network, or reverse proxy if it is publicly reachable. Use HTTPS when sending notifications over the internet.
 
@@ -196,7 +197,7 @@ curl -X POST http://localhost:3001/webhooks/tickets \
 
 The configured Discord bot must be in the target server, any explicit user must be a member of it, and `/ticket config` must have been completed. A successful response (`201`) includes the created ticket's ID, number, and channel ID; a duplicate `externalId` returns `200` with `duplicate: true`.
 
-To clear existing slash commands and re-register `/ticket` in guild and global scopes separately without starting the bot:
+To clear existing slash commands and re-register `/ticket` plus custom commands in guild and global scopes separately without starting the bot:
 
 ```bash
 npm run deploy        # via tsx (development)
@@ -236,6 +237,7 @@ All commands live under `/ticket`.
 | `/ticket claim` | Staff | Claim or unclaim the current ticket (also available as a button) |
 | `/ticket add user` | Staff | Give another member access to the ticket |
 | `/ticket remove user` | Staff | Remove an added member's access |
+| `/ticket reassign user` | Staff | Transfer ownership of the current ticket to another member and update its channel permissions and ticket message |
 | `/ticket rename [name]` | Ticket owner or staff | Rename the ticket channel; omit `name` (or use the Rename Ticket button) to open a rename form |
 | `/ticket stats` | Staff or Manage Server | Show open, claimed, unclaimed, closed, and total counts |
 
@@ -250,6 +252,39 @@ A member is treated as staff if they have any of:
 Server managers/administrators can always run administrative commands. Ticket owners can close and rename their own ticket but cannot claim it, add members, or remove members.
 
 Staff can open a ticket for another member with `/ticket open user:@member subject:"..." details:"..."`. The target member becomes the ticket owner (and is notified in the new channel), the member who ran the command gets access to the ticket, and the target member's open-ticket limit still applies. The ticket shows who opened it on their behalf.
+
+### Reassigning tickets
+
+Run `/ticket reassign user:@member` inside an open ticket channel to transfer ownership to another member. This also fixes older tickets that were opened on behalf of someone else before the on-behalf flow or reassign command existed:
+
+- The new owner is granted access to the ticket channel and the ticket message is refreshed.
+- The previous owner's explicit channel access is removed so they no longer see the ticket, unless they are still staff (through the staff role or staff permissions), in which case they keep access to continue helping.
+- Existing opener metadata is preserved. If an older ticket has no opener recorded, the previous owner is recorded as the opener on behalf and shown in the ticket embed.
+- Only support staff can reassign tickets, and reassignment is rejected for closed tickets, bots, and when the target already owns the ticket.
+
+### Adding custom commands
+
+Built-in commands live under `src/commands/`. Any module placed anywhere under `src/commands/` (for example `src/commands/server/my-command.ts`) that exports a command as its default export or as a named `command` export is automatically discovered, registered, and routed by the bot. Files without a command export are ignored, so helper modules can live alongside commands.
+
+```ts
+// src/commands/server/ping.ts
+import { MessageFlags, SlashCommandBuilder } from "discord.js";
+import { defineCommand } from "../types.js";
+
+export default defineCommand({
+  data: new SlashCommandBuilder()
+    .setName("ping")
+    .setDescription("Check whether the bot is online"),
+  async execute(interaction) {
+    await interaction.reply({
+      content: "Pong!",
+      flags: MessageFlags.Ephemeral,
+    });
+  },
+});
+```
+
+`defineCommand` is an optional identity helper that provides full type checking and autocomplete for `data` and `execute`. The second argument to `execute` is the shared `BotContext` with `store` and `service` for accessing ticket data. Custom commands are registered on startup alongside `/ticket`; after adding or changing one, run `npm run deploy` (or `npm run build && npm run deploy-dist`) to update Discord immediately without waiting for a bot restart. Duplicate command names fail loudly during discovery instead of overwriting one another, and the built-in `ticket` name is reserved.
 
 ## Behaviour Details
 
@@ -304,6 +339,8 @@ src/
 ├── test-webhook.ts   # Test notification payload builder and sender
 ├── test-webhook-cli.ts # CLI for sending test webhook notifications
 ├── commands/
+│   ├── index.ts      # Auto-discovers/registers slash commands and routes them
+│   ├── types.ts      # BotCommand interface and defineCommand helper
 │   └── tickets/      # /ticket definition and one file per subcommand
 ├── buttons/          # Panel/ticket button builders and click handler
 ├── modals/           # Open/close/rename modal builders and submit handlers
@@ -332,8 +369,8 @@ tests/                # Unit tests (node:test via tsx, stores use SQLite)
 | `npm run dev` | Run from TypeScript with auto-reload |
 | `npm run build` | Compile to `dist/` |
 | `npm start` | Run the compiled bot |
-| `npm run deploy` | Clear commands and register `/ticket` in guild and global scopes using `tsx` |
-| `npm run deploy-dist` | Clear commands and register `/ticket` in guild and global scopes using compiled output |
+| `npm run deploy` | Clear commands and register `/ticket` plus custom commands in guild and global scopes using `tsx` |
+| `npm run deploy-dist` | Clear commands and register `/ticket` plus custom commands in guild and global scopes using compiled output |
 | `npm run typecheck` | Type-check without emitting |
 | `npm test` | Run the unit test suite |
 | `npm run db-generate` | Generate a new SQL migration from `src/schema.ts` |
@@ -345,7 +382,7 @@ tests/                # Unit tests (node:test via tsx, stores use SQLite)
 
 | Problem | Things to check |
 | --- | --- |
-| `/ticket` does not appear | Set `GUILD_ID` for instant guild registration (it is also registered globally), make sure the invite included the `applications.commands` scope, and check startup logs for deployment errors. Global commands can take up to an hour. |
+| `/ticket` or a custom command does not appear | Set `GUILD_ID` for instant guild registration (commands are also registered globally), make sure the invite included the `applications.commands` scope, and check startup logs for deployment errors. Global commands can take up to an hour. If you added a custom command module, run `npm run deploy` and confirm it has a valid default or `command` export. |
 | The bot cannot create ticket channels | Ensure its role has **Manage Channels** and **Manage Roles**, and that it can view the configured category and channel. |
 | The ticket channel is not deleted after closing | The bot needs **Manage Channels** in that channel. If it is missing, the ticket is still closed and the channel is left in place. |
 | Transcripts are not posted to the log channel | Confirm `log_channel` is set with `/ticket config`, the channel still exists, and the bot can **View Channels**, **Send Messages**, **Embed Links**, and **Attach Files** there. Local copies remain in `data/transcripts/`. |

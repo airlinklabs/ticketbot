@@ -13,12 +13,14 @@ import {
   type ChatInputCommandInteraction,
 } from "discord.js";
 import type { BotContext } from "../../context.js";
+import type { BotCommand } from "../types.js";
 import { UserError } from "../../errors.js";
 import { addSubcommand, handleAddCommand } from "./add.js";
 import { claimSubcommand, handleClaimCommand } from "./claim.js";
 import { closeSubcommand, handleCloseCommand } from "./close.js";
 import { configSubcommand, handleConfigCommand } from "./config.js";
 import { handleOpenCommand, openSubcommand } from "./open.js";
+import { handleReassignCommand, reassignSubcommand } from "./reassign.js";
 import { handlePanelCommand, panelSubcommand } from "./panel.js";
 import { handleRemoveCommand, removeSubcommand } from "./remove.js";
 import { handleRenameCommand, renameSubcommand } from "./rename.js";
@@ -38,6 +40,7 @@ export const ticketCommand = new SlashCommandBuilder()
   .addSubcommand(claimSubcommand())
   .addSubcommand(addSubcommand())
   .addSubcommand(removeSubcommand())
+  .addSubcommand(reassignSubcommand())
   .addSubcommand(renameSubcommand())
   .addSubcommand(statsSubcommand());
 
@@ -74,6 +77,9 @@ export async function handleTicketCommand(
     case "remove":
       await handleRemoveCommand(interaction, context);
       return;
+    case "reassign":
+      await handleReassignCommand(interaction, context);
+      return;
     case "rename":
       await handleRenameCommand(interaction, context);
       return;
@@ -84,3 +90,14 @@ export async function handleTicketCommand(
       throw new Error(`Unknown /ticket subcommand: ${subcommand}`);
   }
 }
+
+/**
+ * Command-module export consumed by the auto-discovering command registry in
+ * `src/commands/index.ts`.
+ */
+export const ticketBotCommand: BotCommand = {
+  data: ticketCommand,
+  execute: handleTicketCommand,
+};
+
+export default ticketBotCommand;

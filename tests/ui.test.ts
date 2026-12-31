@@ -58,6 +58,7 @@ test("/ticket command exposes all expected subcommands", () => {
     "claim",
     "add",
     "remove",
+    "reassign",
     "rename",
     "stats",
   ]);
@@ -71,6 +72,10 @@ test("/ticket command exposes all expected subcommands", () => {
     typeOption?.choices?.map((choice) => choice.value),
     ["regular", "security"],
   );
+  // `/ticket reassign` requires the member who should become the new owner.
+  const reassignCommand = (json.options ?? []).find((option) => option.name === "reassign");
+  assert.equal(reassignCommand?.options?.[0]?.name, "user");
+  assert.equal(reassignCommand?.options?.[0]?.required, true);
   // `/ticket rename` works with no name option by opening the rename modal.
   const renameCommand = (json.options ?? []).find((option) => option.name === "rename");
   assert.equal(renameCommand?.options?.[0]?.name, "name");

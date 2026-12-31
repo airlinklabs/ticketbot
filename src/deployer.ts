@@ -1,15 +1,16 @@
 /**
  * Slash-command registration helpers shared by startup and the deploy script.
  *
- * The bot owns only its `/ticket` command. To prevent stale or duplicate slash
+ * Every discovered command (built-in `/ticket` plus custom command modules in
+ * `src/commands/`) is registered together. To prevent stale or duplicate slash
  * commands from older deployments, every deployment first clears existing
  * global commands and existing per-guild commands for the configured guild
- * (and every cached guild), then registers `/ticket` fresh in both scopes:
+ * (and every cached guild), then registers all commands fresh in both scopes:
  * - in the configured guild immediately (when `GUILD_ID` is set), and
  * - globally for all servers (Discord may take up to an hour to propagate).
  */
 import type { Client, Guild } from "discord.js";
-import { ticketCommand } from "./commands/tickets/index.js";
+import { getCommands } from "./commands/index.js";
 
 /** Discord.js guild fetch fallback used only when the guild is not cached. */
 async function resolveConfiguredGuild(client: Client, guildId: string): Promise<Guild> {
@@ -19,8 +20,8 @@ async function resolveConfiguredGuild(client: Client, guildId: string): Promise<
 }
 
 /**
- * Clears all existing global and guild slash commands, then registers `/ticket`
- * globally and (when configured) in the given guild.
+ * Clears all existing global and guild slash commands, then registers every
+ * discovered command globally and (when configured) in the given guild.
  *
  * Guild-scoped commands are available immediately; global commands can take up
  * to an hour to propagate. Clearing first ensures removed/renamed commands do
@@ -33,8 +34,11 @@ export async function deployCommands(client: Client, guildId: string | null): Pr
     throw new Error("The Discord application is not ready yet. Wait for the client to log in first.");
   }
 
-  // Convert the builder into the plain JSON shape Discord expects.
-  const desired = ticketCommand.toJSON();
+  // Collect all discovered command definitions and convert them to Discord's
+  // plain JSON command payload shape.
+  const commands = await getCommands();
+  const desired = commands.map((command) => command.data.toJSON());
+  const names = desired.map((command) => `/${command.name}`).join(", ") || "(none)";
 
   // Collect every guild whose per-guild commands we should clear. Clearing is
   // scoped to this application, so it never touches other bots' commands.
@@ -67,18 +71,22 @@ export async function deployCommands(client: Client, guildId: string | null): Pr
     }
   }
 
-  // Step 3: register /ticket in the configured guild for instant availability.
+  // Step 3: register every command in the configured guild for instant availability.
   if (configuredGuild) {
-    await configuredGuild.commands.create(desired);
+    for (const command of desired) {
+      await configuredGuild.commands.create(command);
+    }
     console.log(
-      `[deploy] Registered /ticket in guild ${configuredGuild.name} (${configuredGuild.id}).`,
+      `[deploy] Registered ${names} in guild ${configuredGuild.name} (${configuredGuild.id}).`,
     );
   } else {
     console.log("[deploy] GUILD_ID is not set; skipping instant guild registration.");
   }
 
-  // Step 4: register /ticket globally in every server as well.
-  await application.commands.create(desired);
-  console.log("[deploy] Registered /ticket globally.");
+  // Step 4: register every command globally in every server as well.
+  for (const command of desired) {
+    await application.commands.create(command);
+  }
+  console.log(`[deploy] Registered ${names} globally.`);
   console.log("[deploy] Global commands can take up to an hour to appear.");
 }

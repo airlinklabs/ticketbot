@@ -10,7 +10,7 @@ import {
   type BaseInteraction,
 } from "discord.js";
 import { handleButtonInteraction } from "./buttons/index.js";
-import { handleTicketCommand } from "./commands/tickets/index.js";
+import { handleSlashCommand } from "./commands/index.js";
 import type { BotContext } from "./context.js";
 import { buildErrorEmbed } from "./embeds/index.js";
 import { UserError } from "./errors.js";
@@ -23,11 +23,9 @@ export async function handleInteraction(
   interaction: BaseInteraction,
   context: BotContext,
 ): Promise<void> {
-  // Slash commands (currently only /ticket).
+  // Slash commands are matched to discovered command modules by name.
   if (interaction.isChatInputCommand()) {
-    if (interaction.commandName === "ticket") {
-      await handleTicketCommand(interaction, context);
-    }
+    await handleSlashCommand(interaction, context);
     return;
   }
 

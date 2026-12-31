@@ -517,6 +517,97 @@ export class TicketService {
   }
 
   /**
+   * Transfers ownership of an open ticket to another member.
+   *
+   * Used to correct tickets that were opened by staff before they had the
+   * on-behalf flow (or simply to hand a ticket to the right member). The new
+   * owner receives the standard owner overwrites; the previous owner's
+   * explicit overwrite is removed unless they are staff, so staff who opened
+   * legacy on-behalf tickets can keep helping.
+   */
+  async reassignTicket(
+    guild: Guild,
+    channelId: string,
+    actor: GuildMember,
+    target: GuildMember,
+  ): Promise<{ ticket: Ticket; previousOwnerId: string }> {
+    const ticket = await this.requireActiveTicket(guild.id, channelId);
+    const config = await this.requireConfig(guild.id);
+
+    if (!isStaff(actor, config)) {
+      throw new UserError("Only support staff can reassign tickets.");
+    }
+    if (target.user.bot) {
+      throw new UserError("Tickets cannot be assigned to bots.");
+    }
+    if (target.id === ticket.ownerId) {
+      throw new UserError("This ticket is already assigned to that member.");
+    }
+
+    const channel = await this.requireTextChannel(guild, ticket);
+    const previousOwnerId = ticket.ownerId;
+    const previousOpenedById = ticket.openedById ?? null;
+
+    // Persist the new owner first so a failed channel update can be rolled
+    // back cleanly without leaving Discord permissions and storage out of sync.
+    ticket.ownerId = target.id;
+    if (!ticket.openedById) {
+      // Legacy tickets often have no opener recorded; the old owner effectively
+      // opened it, so keep that context visible as "on behalf by".
+      ticket.openedById = previousOwnerId;
+    }
+
+    try {
+      await this.store.saveTicket(ticket);
+    } catch (error) {
+      ticket.ownerId = previousOwnerId;
+      ticket.openedById = previousOpenedById;
+      throw error;
+    }
+
+    try {
+      // Grant the new owner the same permissions they would get at open time.
+      await channel.permissionOverwrites.edit(
+        target.id,
+        {
+          ViewChannel: true,
+          SendMessages: true,
+          ReadMessageHistory: true,
+          EmbedLinks: true,
+          AttachFiles: true,
+          AddReactions: true,
+        },
+        { reason: `Ticket #${formatTicketNumber(ticket.number)} reassigned to ${target.user.tag}` },
+      );
+
+      // Remove the old owner's explicit overwrite when present, unless they
+      // are staff. Legacy on-behalf tickets often recorded the staff opener as
+      // the owner; keeping staff access lets them keep helping in the ticket
+      // even when they are staff through Manage Channels rather than the role.
+      if (channel.permissionOverwrites.cache.has(previousOwnerId)) {
+        const previousOwner = await guild.members.fetch(previousOwnerId).catch(() => null);
+        if (!previousOwner || !isStaff(previousOwner, config)) {
+          await channel.permissionOverwrites.delete(
+            previousOwnerId,
+            `Ticket #${formatTicketNumber(ticket.number)} reassigned to ${target.user.tag}`,
+          );
+        }
+      }
+    } catch (error) {
+      // Roll back the stored owner so retrying the command is safe.
+      ticket.ownerId = previousOwnerId;
+      ticket.openedById = previousOpenedById;
+      await this.store.saveTicket(ticket).catch(() => undefined);
+      console.error(`[ticket] Failed to update channel permissions during reassignment of ${ticket.id}:`, error);
+      throw new UserError(
+        "I couldn't update this ticket's channel permissions. Check my Manage Channels permission and try again.",
+      );
+    }
+
+    return { ticket, previousOwnerId };
+  }
+
+  /**
    * Sanitizes a requested channel name into an ASCII slug and renames the
    * ticket channel. Owner or staff only; returns `changed: false` when the
    * slug already matches the current name.
