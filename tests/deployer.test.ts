@@ -81,7 +81,9 @@ test("deploy clears global and guild commands before registering in both scopes"
     "global:set:0",
     "guild-guild-1:set:0",
     "guild-guild-2:set:0",
+    "guild-guild-1:create:server",
     "guild-guild-1:create:ticket",
+    "global:create:server",
     "global:create:ticket",
   ]);
 });
@@ -98,6 +100,7 @@ test("deploy without GUILD_ID clears cached guilds and registers globally", asyn
   assert.deepEqual(calls, [
     "global:set:0",
     "guild-guild-1:set:0",
+    "global:create:server",
     "global:create:ticket",
   ]);
 });

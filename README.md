@@ -309,6 +309,8 @@ export const subcommand = defineSubcommand({
 });
 ```
 
+The built-in `/server` command uses the same discovered-subcommand structure. Drop a module into `src/commands/server/` that exports a named `subcommand` using `defineSubcommand` and it is automatically composed into and routed by `/server`.
+
 ## Behaviour Details
 
 ### Channel names

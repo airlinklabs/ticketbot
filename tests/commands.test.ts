@@ -32,11 +32,13 @@ function fixtureCommand(name: string): string {
 };\n`;
 }
 
-// Real command directory must always expose the built-in /ticket command.
-test("command registry discovers built-in /ticket and rejects unknown commands", async () => {
+// Real command directory must always expose the built-in /ticket and /server commands.
+test("command registry discovers built-in /ticket and /server and rejects unknown commands", async () => {
   const commands = await getCommands();
   assert.ok(commands.some((command) => command.data.name === "ticket"));
+  assert.ok(commands.some((command) => command.data.name === "server"));
   assert.equal((await findCommand("ticket"))?.data.name, "ticket");
+  assert.equal((await findCommand("server"))?.data.name, "server");
   assert.equal(await findCommand("definitely-not-a-command"), undefined);
 
   const fakeContext = {} as BotContext;
