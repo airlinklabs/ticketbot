@@ -37,6 +37,7 @@ interface FakeChannel {
   overwrites: Map<string, unknown>;
   edits: { id: string; options: Record<string, unknown>; reason?: string }[];
   deletes: { id: string; reason?: string }[];
+  renames: { name: string; reason?: string }[];
 }
 
 // Uses TextChannel.prototype so `channel instanceof TextChannel` passes.
@@ -57,10 +58,19 @@ function makeChannel(existingOverwrites: string[]): FakeChannel {
       overwrites.delete(id);
     },
   };
+  const renames: FakeChannel["renames"] = [];
   const channel = Object.create(TextChannel.prototype) as TextChannel;
   Object.defineProperty(channel, "id", { value: "channel-1" });
+  Object.defineProperty(channel, "name", { value: "ticket-0001-old-name", writable: true });
   Object.defineProperty(channel, "permissionOverwrites", { value: permissionOverwrites });
-  return { channel, overwrites, edits, deletes };
+  Object.defineProperty(channel, "setName", {
+    value: async (name: string, reason?: string) => {
+      renames.push({ name, ...(reason ? { reason } : {}) });
+      (channel as unknown as { name: string }).name = name;
+      return channel;
+    },
+  });
+  return { channel, overwrites, edits, deletes, renames };
 }
 
 function makeMember(
@@ -184,6 +194,38 @@ test("reassignTicket preserves opener metadata and staff previous-owner access",
   // Staff owner has Manage Channels, so their explicit overwrite is retained.
   assert.equal(deletes.length, 0);
   assert.equal(overwrites.has("staff-owner"), true);
+});
+
+// Renaming keeps the ticket number prefix and sanitizes the suffix.
+test("renameTicket preserves the ticket-number channel format", async (t) => {
+  const store = await makeStore(t);
+  const service = new TicketService(store, "/tmp/unused-transcripts");
+  await store.addTicket(makeTicket());
+
+  const owner = makeMember("old-owner");
+  const { channel, renames } = makeChannel([]);
+  const guild = makeGuild(channel, [owner]);
+
+  const result = await service.renameTicket(guild, channel.id, owner, "Billing Issue");
+  assert.equal(result.changed, true);
+  assert.equal(result.name, "ticket-0001-billing-issue");
+  assert.equal(renames.length, 1);
+  assert.equal(renames[0]?.name, "ticket-0001-billing-issue");
+  assert.equal(channel.name, "ticket-0001-billing-issue");
+
+  const unchanged = await service.renameTicket(
+    guild,
+    channel.id,
+    owner,
+    "ticket-0001-billing-issue",
+  );
+  assert.equal(unchanged.changed, false);
+  assert.equal(unchanged.name, "ticket-0001-billing-issue");
+
+  await assert.rejects(
+    () => service.renameTicket(guild, channel.id, owner, "!!!"),
+    /usable letters or numbers/,
+  );
 });
 
 // Validation failures must leave the stored ticket untouched.

@@ -292,7 +292,7 @@ export default defineCommand({
 
 ### Channel names
 
-New ticket channels are named `ticket-0001-username` using a sanitized ASCII version of the member's username. `/ticket rename` and the **Rename Ticket** button on the ticket message also convert the supplied name into a lowercase Discord-friendly slug; omitting `name` opens a modal form.
+New ticket channels are named `ticket-0001-username` using a sanitized ASCII version of the member's username. `/ticket rename` and the **Rename Ticket** button on the ticket message convert the supplied name into a lowercase Discord-friendly slug while preserving the `ticket-0001-<name>` format; if you include the existing `ticket-0001-` prefix it is not duplicated. Omitting `name` opens a modal form.
 
 Older panels, modals, and ticket messages using the legacy `ticket:*` custom IDs continue to work. Ticket control messages are refreshed with the new IDs on startup, and legacy panel buttons migrate when clicked.
 

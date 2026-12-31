@@ -53,6 +53,29 @@ export function buildTicketChannelName(ticketNumber: number, username: string): 
 }
 
 /**
+ * Builds a renamed ticket channel name while preserving the required
+ * `ticket-<number>-<name>` format. Discord caps channel names at 100
+ * characters, so the sanitized suffix is truncated to fit the prefix.
+ * Returns null when the supplied name has no usable characters left.
+ */
+export function buildRenamedTicketChannelName(
+  ticketNumber: number,
+  rawName: string,
+): string | null {
+  const prefix = `ticket-${formatTicketNumber(ticketNumber)}`;
+  const slug = toChannelSlug(rawName, 100);
+  // If the user included the current ticket prefix in their input (for example
+  // by editing the existing channel name), strip it so we do not duplicate it.
+  const slugWithoutPrefix = slug.replace(
+    new RegExp(`^ticket-0*${ticketNumber}(?:-|$)`),
+    "",
+  );
+  const maxSuffixLength = Math.max(0, 100 - prefix.length - 1);
+  const suffix = toChannelSlug(slugWithoutPrefix, maxSuffixLength);
+  return suffix.length > 0 ? `${prefix}-${suffix}` : null;
+}
+
+/**
  * Shortens text to fit an embed field or other length-limited destination,
  * appending an ellipsis when truncation occurs. Handles maxLength <= 1 safely.
  */

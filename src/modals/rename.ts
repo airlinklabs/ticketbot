@@ -27,7 +27,7 @@ import { formatTicketNumber } from "../utils.js";
 export function buildRenameModal(ticket: Ticket): ModalBuilder {
   const nameInput = new TextInputBuilder()
     .setCustomId(InputIds.Rename)
-    .setLabel("New channel name")
+    .setLabel("New name (ticket number is kept)")
     .setStyle(TextInputStyle.Short)
     .setPlaceholder("e.g. billing-issue")
     .setMinLength(1)

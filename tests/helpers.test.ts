@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  buildRenamedTicketChannelName,
   buildTicketChannelName,
   formatTicketNumber,
   toChannelSlug,
@@ -31,6 +32,28 @@ test("toChannelSlug creates Discord-friendly names", () => {
 test("buildTicketChannelName combines the ticket number and sanitized username", () => {
   assert.equal(buildTicketChannelName(7, "Jane_Doe"), "ticket-0007-jane_doe");
   assert.equal(buildTicketChannelName(12, "!!! ???"), "ticket-0012");
+});
+
+// Renaming preserves the ticket-<number>-<name> channel format.
+test("buildRenamedTicketChannelName keeps the ticket number prefix", () => {
+  assert.equal(
+    buildRenamedTicketChannelName(7, "Billing Issue"),
+    "ticket-0007-billing-issue",
+  );
+  // Including the existing prefix must not duplicate it.
+  assert.equal(
+    buildRenamedTicketChannelName(7, "ticket-0007-Billing Issue"),
+    "ticket-0007-billing-issue",
+  );
+  assert.equal(buildRenamedTicketChannelName(7, "ticket-7-foo"), "ticket-0007-foo");
+  assert.equal(buildRenamedTicketChannelName(7, "!!!"), null);
+  assert.equal(buildRenamedTicketChannelName(7, "ticket-0007"), null);
+
+  // Discord's 100-character channel limit applies to the full formatted name.
+  const longName = buildRenamedTicketChannelName(7, "a".repeat(200));
+  assert.ok(longName);
+  assert.ok(longName.length <= 100);
+  assert.match(longName, /^ticket-0007-a+$/);
 });
 
 // Truncation appends an ellipsis and handles very small limits safely.

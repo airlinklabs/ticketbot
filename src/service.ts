@@ -40,7 +40,7 @@ import {
   buildCloseNoticeEmbed,
   buildTicketEmbed,
 } from "./embeds/index.js";
-import { buildTicketChannelName, formatTicketNumber, toChannelSlug } from "./utils.js";
+import { buildRenamedTicketChannelName, buildTicketChannelName, formatTicketNumber } from "./utils.js";
 
 /**
  * Discord error code 10003 means "Unknown Channel" (channel was deleted).
@@ -614,9 +614,9 @@ export class TicketService {
   }
 
   /**
-   * Sanitizes a requested channel name into an ASCII slug and renames the
-   * ticket channel. Owner or staff only; returns `changed: false` when the
-   * slug already matches the current name.
+   * Sanitizes a requested suffix into the `ticket-<number>-<name>` format and
+   * renames the ticket channel. Owner or staff only; returns `changed: false`
+   * when the formatted name already matches the current channel name.
    */
   async renameTicket(
     guild: Guild,
@@ -631,8 +631,8 @@ export class TicketService {
       throw new UserError("Only the ticket owner or support staff can rename this ticket.");
     }
 
-    const name = toChannelSlug(rawName, 90);
-    if (name.length === 0) {
+    const name = buildRenamedTicketChannelName(ticket.number, rawName);
+    if (!name) {
       throw new UserError(
         "That name doesn't contain any usable letters or numbers. Try something like `billing-issue`.",
       );
